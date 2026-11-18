@@ -129,7 +129,8 @@ for them. Two caveats apply to any score of this kind:
   included as an illustration of the interface. It is not a medical or scientific
   metric and must not be presented to users as one.
 
-Until the capture is available, the service should stay out of the tree; the
+The write path has since been observed (see section 6); the exact frame is still
+unknown, so the service should stay out of the tree until that is resolved. The
 interface above is the expected shape.
 
 ## 4. Request for review
@@ -151,7 +152,79 @@ If the feature is considered out of scope, this document is still useful as a
 record of why the metric cannot be fetched, so that the question does not come
 back.
 
-## 5. Related, but different
+## 5. Observed write path (personal observation)
+
+Status: **observed on the author's own device, 2026-11-18** — Amazfit Active 2
+(Round), firmware 7.26.0.3, Zepp app 10.10.x. No vendor source code or
+decompiled material was used for this observation.
+
+### 5.1 The app is the source of the values
+
+The app keeps a daily record for the metric in its local health database with
+`dataSource = app`. The record exposes these keys (values from one day):
+
+| key | value | meaning |
+| --- | --- | --- |
+| `wakeCharge` | 84 | value at wake-up, rounded |
+| `bioChargeWake` | 83.80 | same, unrounded |
+| `mentalWake` | 78.48 | mental component |
+| `physicalWake` | 89.13 | physical component |
+| `exertionScore` | 18 | exertion for the day |
+| `algoVersion` | 10.10.0.14 | vendor algorithm version |
+
+The watch does not compute these; it displays a value supplied by the app (or
+its own estimate when the app is not connected).
+
+### 5.2 Synthetic write test
+
+With the app stopped, the four keys above were set to `50` in the app's local
+record and the app was started again. After it connected, the watch displayed
+`50`. Repeating with `42` and `44` gave the same result.
+
+This shows that the watch accepts a readiness value from the phone and that a
+write-only path is viable.
+
+### 5.3 Transport
+
+An HCI snoop capture of the same session shows that the app talks to this watch
+over **Bluetooth Classic (BR/EDR) RFCOMM**, not BLE:
+
+| item | observation |
+| --- | --- |
+| ACL packets | 9,378 |
+| ATT (BLE) packets | 0 |
+| L2CAP CIDs | dynamic RFCOMM channels (0x41-0x5f) |
+| SDP service | `00000022-0000-3512-2118-0009af100700` |
+
+Therefore a Gadgetbridge implementation for this device would have to use the
+Classic RFCOMM transport (the coordinator already declares
+`ConnectionType.BOTH`), or prove that the same command is accepted over BLE.
+
+The payload is encrypted at the protocol layer; the exact module/command was not
+determined. Finding it requires either a capture of the decrypted session or a
+black-box experiment against the watch, not inspection of the vendor app.
+
+### 5.4 Sanitized capture summary
+
+```text
+# btsnoop_hci.log (sanitized)
+device: Amazfit Active 2 (Round), MAC redacted
+window: 2026-11-18 09:20-09:41 local
+ACL: 9378   ATT: 0
+SDP: 00000022-0000-3512-2118-0009af100700
+L2CAP CIDs: 0x41 0x4a 0x5b 0x5d 0x4c 0x5f 0x43 0x44 (RFCOMM)
+```
+
+No MAC address, account identifier, auth key or location data is included.
+
+### 5.5 Open questions
+
+1. Is the write a single value or a curve of values?
+2. Which module/command carries it?
+3. Is it accepted over BLE as well, or only over Classic RFCOMM?
+4. What are the semantics of the mental/physical components?
+
+## 6. Related, but different
 
 These metrics *are* produced by the watch and can be read independently:
 
@@ -160,3 +233,11 @@ These metrics *are* produced by the watch and can be read independently:
 * the daily activity summary (including floors climbed).
 
 They are not affected by anything said in this document.
+
+## 7. Compliance
+
+This note is based solely on personal observations of the author's own device:
+the values shown by the app, the app's local database records, the HCI snoop log
+and the watch display. No vendor source code, decompiled code, leaked material or
+confidential information was used. AI tools were used to help draft the text;
+the author has reviewed and verified its content.
