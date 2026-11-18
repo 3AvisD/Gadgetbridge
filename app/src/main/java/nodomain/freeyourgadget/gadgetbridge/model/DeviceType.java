@@ -457,6 +457,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.igpsport.IGPSportBiNaviCoord
 import nodomain.freeyourgadget.gadgetbridge.devices.igpsport.IGPSportiGS630Coordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.igpsport.IGPSportiGS630SCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.igpsport.IGPSportiGS800Coordinator;
+import nodomain.freeyourgadget.gadgetbridge.devices.hyperx.HyperXCloud3SWirelessCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.innovo.InnovoPulseOximeterCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.itag.ITagCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.jabra.JabraEvolve255Coordinator;
@@ -1381,6 +1382,7 @@ public enum DeviceType {
     F8SCALE(F8ScaleCoordinator::new),
     EIGHTBITDO_MICRO(EightBitDoMicroCoordinator::new),
     INNOVO_IP900BP_B(InnovoPulseOximeterCoordinator::new),
+    HYPERX_CLOUD_III_S_WIRELESS(HyperXCloud3SWirelessCoordinator::new),
     TEST(TestDeviceCoordinator::new);
 
     private DeviceCoordinator coordinator;

@@ -742,6 +742,9 @@ public class DeviceSettingsPreferenceConst {
     public static final String PREF_BOSE_SHORTCUT_UNAVAILABLE = "bose_shortcut_unavailable";
     public static final String PREF_BOSE_MEDIA_PLAY = "bose_media_play";
     public static final String PREF_BOSE_MEDIA_PAUSE = "bose_media_pause";
+    public static final String PREF_HYPERX_VOICE_PROMPT = "pref_hyperx_voice_prompt";
+    public static final String PREF_HYPERX_AUTO_POWER_OFF = "pref_hyperx_auto_power_off";
+    public static final String PREF_HYPERX_MIC_MONITORING = "pref_hyperx_mic_monitoring";
     public static final String PREF_BOSE_MEDIA_NEXT = "bose_media_next";
     public static final String PREF_BOSE_MEDIA_PREVIOUS = "bose_media_previous";
     public static final String PREF_BOSE_MEDIA_SUPPORTED = "bose_media_supported";

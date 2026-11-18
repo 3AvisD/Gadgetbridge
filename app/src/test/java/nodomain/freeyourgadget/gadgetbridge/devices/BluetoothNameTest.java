@@ -359,6 +359,7 @@ public class BluetoothNameTest extends TestBase {
             put("Stratos 4 Pro", DeviceType.ZEBLAZE_STRATOS_4_PRO); // #6884
             put("Stratos 4 Pro 2", null); // #6884
             put("X9 UItra", DeviceType.WEARFIT_X9_ULTRA); // #3700
+            put("HyperX Cloud III S Wireless", DeviceType.HYPERX_CLOUD_III_S_WIRELESS);
         }};
 
         for (Map.Entry<String, DeviceType> e : bluetoothNameToExpectedType.entrySet()) {
