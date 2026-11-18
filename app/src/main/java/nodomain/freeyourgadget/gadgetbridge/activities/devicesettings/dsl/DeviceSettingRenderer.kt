@@ -368,6 +368,7 @@ object DeviceSettingRenderer {
                             }
                         }
                         setDefaultValue(setting.defaultValue)
+                        isEnabled = setting.enabled
                         if (setting.summary != 0) {
                             setSummary(setting.summary)
                         } else {

@@ -120,6 +120,7 @@ data class ListSetting(
     val entries: List<ListEntry> = emptyList(),
     val entriesProvider: ((Prefs) -> List<ListEntry>)? = null,
     val defaultValue: String = "",
+    val enabled: Boolean = true,
     val dependency: String? = null,
     override val visibleWhen: ((Prefs) -> Boolean)? = null,
     override val connectedOnly: Boolean = true,

@@ -64,7 +64,13 @@ class DeviceSettingsSpec(val items: List<DeviceSetting>) {
     }
 
     private fun collectConnectedKeys(node: DeviceSetting, out: MutableList<String>) {
-        if (node.connectedOnly) out.add(node.key)
+        // A disabled setting stays disabled, even if the device is connected
+        val enabled = when (node) {
+            is SwitchSetting -> node.enabled
+            is ListSetting -> node.enabled
+            else -> true
+        }
+        if (node.connectedOnly && enabled) out.add(node.key)
         when (node) {
             is GroupSetting -> node.children.forEach { collectConnectedKeys(it, out) }
             is XmlScreenSetting -> out.addAll(node.childConnectedKeys)
