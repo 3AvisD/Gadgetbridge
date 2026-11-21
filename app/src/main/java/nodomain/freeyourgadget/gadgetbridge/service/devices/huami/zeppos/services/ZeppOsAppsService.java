@@ -16,18 +16,28 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services;
 
+import android.content.SharedPreferences;
+
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
+import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.externalevents.IntentApiReceiver;
+import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceApp;
-import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.AbstractZeppOsService;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsTransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.util.StringUtils;
 
@@ -50,6 +60,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private static final byte CMD_SCREENSHOT_REQUEST = 0x01;
 
     private final List<GBDeviceApp> apps = new ArrayList<>();
+    private final ConcurrentHashMap<Integer, Integer> watchPorts = new ConcurrentHashMap<>();
 
     public ZeppOsAppsService(final ZeppOsSupport support) {
         super(support, false);
@@ -62,6 +73,10 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
     @Override
     public void handlePayload(final byte[] payload) {
+        if (payload == null || payload.length == 0) {
+            LOG.warn("Empty apps payload");
+            return;
+        }
         switch (payload[0]) {
             case CMD_JS:
                 handleJsPayload(payload);
@@ -82,12 +97,205 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         requestApps(builder);
     }
 
+    @Override
+    public void dispose() {
+        watchPorts.clear();
+    }
+
     public List<GBDeviceApp> getApps() {
         return apps;
     }
 
     private void handleJsPayload(final byte[] payload) {
-        LOG.warn("Handling js payloads not implemented");
+        final ZeppOsJsMessage.Frame frame = ZeppOsJsMessage.parse(payload);
+        if (frame == null) {
+            LOG.warn("Malformed js payload, {} bytes", payload == null ? 0 : payload.length);
+            return;
+        }
+        if (!messagesAllowed()) {
+            LOG.info("Watch app messages not allowed, ignoring js type {}", frame.type);
+            return;
+        }
+        switch (frame.type) {
+            case ZeppOsJsMessage.TYPE_OPEN:
+                watchPorts.put(frame.appId, frame.port1);
+                final byte[] ack = ZeppOsJsMessage.encodeOpenAck(frame);
+                if (ack != null) {
+                    write("js app open", ack);
+                }
+                return;
+            case ZeppOsJsMessage.TYPE_CLOSE:
+                watchPorts.remove(frame.appId);
+                return;
+            case ZeppOsJsMessage.TYPE_MESSAGE:
+                if (!handleSideServiceRequest(frame)) {
+                    LOG.info("Ignoring non-side-service js message from app {}", frame.appId);
+                }
+                return;
+            default:
+                LOG.info("Ignoring js type {}", frame.type);
+        }
+    }
+
+    /**
+     * Handle the inner ZML request/response envelope used by the Side Service.
+     *
+     * @return true if the frame was a valid JSON-RPC request and was handled,
+     * false if it is not a side-service request.
+     */
+    private boolean handleSideServiceRequest(final ZeppOsJsMessage.Frame frame) {
+        final ZeppOsJsMessage.Data data = ZeppOsJsMessage.parseData(frame.body);
+        if (data == null
+                || data.payloadType != ZeppOsJsMessage.PAYLOAD_TYPE_REQUEST
+                || data.contentType != ZeppOsJsMessage.CONTENT_TYPE_JSON
+                || data.totalLength != data.payloadLength) {
+            return false;
+        }
+
+        final JSONObject request;
+        try {
+            request = new JSONObject(new String(data.payload, StandardCharsets.UTF_8));
+        } catch (final JSONException e) {
+            LOG.warn("Invalid side-service JSON from app {}: {}", frame.appId, e.getMessage());
+            return false;
+        }
+
+        if (!"hmrpcv1".equals(request.optString("jsonrpc"))) {
+            return false;
+        }
+
+        final String method = request.optString("method", "");
+        final JSONObject params = request.optJSONObject("params");
+        JSONObject response;
+        try {
+            final JSONObject result = dispatchSideService(method, params, frame.appId);
+            response = new JSONObject()
+                    .put("jsonrpc", "hmrpcv1")
+                    .put("result", result);
+        } catch (final SideServiceException e) {
+            try {
+                response = new JSONObject()
+                        .put("jsonrpc", "hmrpcv1")
+                        .put("error", new JSONObject()
+                                .put("code", e.code)
+                                .put("message", e.getMessage()));
+            } catch (final JSONException impossible) {
+                return true;
+            }
+        } catch (final JSONException e) {
+            LOG.warn("Failed to build side-service response for {}: {}", method, e.getMessage());
+            return true;
+        }
+
+        sendSideServiceResponse(frame, data, response);
+        return true;
+    }
+
+    private JSONObject dispatchSideService(final String method, final JSONObject params,
+                                           final int appId) throws SideServiceException, JSONException {
+        final JSONObject safeParams = params == null ? new JSONObject() : params;
+        final long started = System.currentTimeMillis();
+
+        switch (method) {
+            case "ping": {
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("echo", safeParams.optString("text", "hello-from-watch"))
+                        .put("appId", appId)
+                        .put("ts", started)
+                        .put("ms", 0);
+            }
+            case "echo": {
+                final String text = safeParams.optString("text", "");
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("text", text)
+                        .put("bytes", text.getBytes(StandardCharsets.UTF_8).length);
+            }
+            case "settings.write": {
+                final String key = safeParams.optString("key", "");
+                if (key.isEmpty()) {
+                    throw new SideServiceException("INVALID_PARAMS", "key is required");
+                }
+                final String value = safeParams.optString("value", "");
+                final SharedPreferences prefs = sideServicePrefs();
+                final int counter = prefs.getInt("test.counter", 0) + 1;
+                prefs.edit()
+                        .putString(key, value)
+                        .putInt("test.counter", counter)
+                        .apply();
+                return new JSONObject()
+                        .put("ok", true)
+                        .put("key", key)
+                        .put("value", value)
+                        .put("counter", counter);
+            }
+            case "settings.read": {
+                final SharedPreferences prefs = sideServicePrefs();
+                final String key = safeParams.optString("key", "");
+                if (!key.isEmpty()) {
+                    return new JSONObject()
+                            .put("ok", true)
+                            .put("key", key)
+                            .put("value", prefs.getString(key, null));
+                }
+                final JSONObject all = new JSONObject();
+                for (final Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                    all.put(entry.getKey(), entry.getValue());
+                }
+                return new JSONObject().put("ok", true).put("all", all);
+            }
+            default:
+                throw new SideServiceException("UNSUPPORTED_METHOD",
+                        "Method not implemented by Gadgetbridge: " + method);
+        }
+    }
+
+    private void sendSideServiceResponse(final ZeppOsJsMessage.Frame frame,
+                                         final ZeppOsJsMessage.Data request,
+                                         final JSONObject response) {
+        final byte[] json = response.toString().getBytes(StandardCharsets.UTF_8);
+        final byte[] inner = ZeppOsJsMessage.encodeData(
+                request.traceId,
+                request.spanId,
+                0,
+                ZeppOsJsMessage.PAYLOAD_TYPE_RESPONSE,
+                1,
+                ZeppOsJsMessage.CONTENT_TYPE_JSON,
+                ZeppOsJsMessage.CONTENT_TYPE_JSON,
+                json
+        );
+        final int watchPort = watchPorts.getOrDefault(frame.appId, frame.port1);
+        final byte[] outer = ZeppOsJsMessage.encodeMessage(frame.appId, watchPort, inner);
+        if (outer == null) {
+            LOG.warn("Failed to encode side-service response for app {}", frame.appId);
+            return;
+        }
+        LOG.info("Side-service response app={} method={} bytes={}",
+                frame.appId, response.optJSONObject("error") == null ? "ok" : "error", json.length);
+        write("js app response", outer);
+    }
+
+    private SharedPreferences sideServicePrefs() {
+        return getContext().getSharedPreferences("zepp_side_service", android.content.Context.MODE_PRIVATE);
+    }
+
+    private static final class SideServiceException extends Exception {
+        final String code;
+
+        SideServiceException(final String code, final String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    private boolean messagesAllowed() {
+        final GBDevice device = getSupport().getDevice();
+        if (device == null) {
+            return false;
+        }
+        return GBApplication.getDeviceSpecificSharedPrefs(device.getAddress())
+                .getBoolean(IntentApiReceiver.THIRD_PARTY_APPS_WATCH_APP_MESSAGES, false);
     }
 
     private void handleAppsPayload(final byte[] payload) {
