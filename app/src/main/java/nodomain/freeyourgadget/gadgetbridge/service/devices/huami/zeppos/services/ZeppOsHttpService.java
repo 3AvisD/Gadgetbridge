@@ -20,6 +20,8 @@ import android.net.Uri;
 
 import androidx.annotation.Nullable;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,6 +36,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
+import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.model.WeatherSpec;
+import nodomain.freeyourgadget.gadgetbridge.model.weather.Weather;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsTransactionBuilder;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsWeatherHandler;
@@ -181,6 +186,7 @@ public class ZeppOsHttpService extends AbstractZeppOsService {
 
         if (path.startsWith("/weather/")) {
             if (path.startsWith("/weather/v5/")) {
+                applyWeatherPlaceOverride(path);
                 statusCode = 200;
                 response = ZeppOsWeatherHandlerV5.handleHttpRequest(path, query);
             } else if (weatherHandler != null) {
@@ -206,6 +212,59 @@ public class ZeppOsHttpService extends AbstractZeppOsService {
         } else {
             replyHttpNoInternet(requestId);
         }
+    }
+
+    private void applyWeatherPlaceOverride(final String path) {
+        final String[] parts = path.split("/");
+        if (parts.length < 6) {
+            return;
+        }
+        final double lat;
+        final double lon;
+        try {
+            lat = Double.parseDouble(parts[3]);
+            lon = Double.parseDouble(parts[4]);
+        } catch (final NumberFormatException e) {
+            return;
+        }
+
+        final android.content.SharedPreferences prefs = GBApplication.getDeviceSpecificSharedPrefs(
+                getSupport().getDevice().getAddress());
+        String name = null;
+        String key = null;
+        try {
+            final JSONArray locations = new JSONArray(prefs.getString(ZeppOsWeatherService.PREF_LOCATIONS, "[]"));
+            for (int i = 0; i < locations.length(); i++) {
+                final JSONObject location = locations.getJSONObject(i);
+                final String locationKey = location.optString("key");
+                final String[] keyParts = locationKey.split(",");
+                if (keyParts.length >= 2
+                        && Math.abs(Double.parseDouble(keyParts[0]) - lat) < 0.05
+                        && Math.abs(Double.parseDouble(keyParts[1]) - lon) < 0.05) {
+                    name = location.optString("name");
+                    key = locationKey;
+                    break;
+                }
+            }
+        } catch (final Exception e) {
+            LOG.warn("Failed to match weather location", e);
+        }
+
+        if (name == null) {
+            final WeatherSpec current = Weather.getWeatherSpec();
+            final String currentName = prefs.getString(ZeppOsWeatherService.PREF_CURRENT_NAME, null);
+            if (current != null && currentName != null
+                    && Math.abs(current.getLatitude() - lat) < 0.05
+                    && Math.abs(current.getLongitude() - lon) < 0.05) {
+                name = currentName;
+                key = String.format(java.util.Locale.ROOT, "%.4f,%.4f,xiaomi_accu:%d",
+                        lat, lon, System.currentTimeMillis() / 1000L);
+            }
+        }
+
+        LOG.info("Weather request location: {}/{} -> name={} key={}", lat, lon, name, key);
+        ZeppOsWeatherHandlerV5.setPlaceOverride(name, lat, lon);
+        ZeppOsWeatherHandlerV5.setLocationKeyOverride(key);
     }
 
     private void handleRawDownloadRequest(final int requestId, final String urlString) {

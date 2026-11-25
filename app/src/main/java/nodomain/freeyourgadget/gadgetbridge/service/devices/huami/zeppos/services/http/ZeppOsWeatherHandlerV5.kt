@@ -6,6 +6,8 @@ import com.google.gson.JsonObject
 import nodomain.freeyourgadget.gadgetbridge.GBApplication
 import nodomain.freeyourgadget.gadgetbridge.model.WeatherSpec
 import nodomain.freeyourgadget.gadgetbridge.model.weather.Weather.getWeatherSpec
+import nodomain.freeyourgadget.gadgetbridge.model.weather.Weather.getWeatherSpecs
+import kotlin.math.abs
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsWeatherHandler
 import nodomain.freeyourgadget.gadgetbridge.util.DateTimeUtils
 import nodomain.freeyourgadget.gadgetbridge.util.gson.DoubleAdapter
@@ -33,9 +35,25 @@ object ZeppOsWeatherHandlerV5 {
     @Volatile
     private var timestampOverride: Long? = null
 
+    @Volatile
+    private var placeNameOverride: String? = null
+
+    @Volatile
+    private var placeLatOverride: Double? = null
+
+    @Volatile
+    private var placeLonOverride: Double? = null
+
     @JvmStatic
     fun setLocationKeyOverride(key: String?) {
         locationKeyOverride = key
+    }
+
+    @JvmStatic
+    fun setPlaceOverride(name: String?, latitude: Double?, longitude: Double?) {
+        placeNameOverride = name
+        placeLatOverride = latitude
+        placeLonOverride = longitude
     }
 
     @JvmStatic
@@ -58,22 +76,30 @@ object ZeppOsWeatherHandlerV5 {
 
     @JvmStatic
     fun handleHttpRequest(path: String, query: MutableMap<String, String>): String? {
-        val weatherSpec = getWeatherSpec()
-
-        if (weatherSpec == null) {
-            LOG.error("No weather in weather instance")
-            return null
-        }
-
-        // /weather/v5/<LOCALE>/<LONGITUDE>/<LATITUDE>/
+        // /weather/v5/<LOCALE>/<LATITUDE>/<LONGITUDE>/
         if (!Regex("^/weather/v5/[^/]+/[^/]*/[^/]*/?$").matches(path)) {
             LOG.error("Unknown path: {}", path)
             return null
         }
 
         val pathParts = path.trim('/').split("/")
-
         LOG.debug("Weather request: {}", pathParts)
+
+        val requestedLat = pathParts.getOrNull(3)?.toDoubleOrNull()
+        val requestedLon = pathParts.getOrNull(4)?.toDoubleOrNull()
+        val weatherSpec = if (requestedLat != null && requestedLon != null) {
+            getWeatherSpecs()
+                .filter { abs(it.latitude - requestedLat) < 0.05 && abs(it.longitude - requestedLon) < 0.05 }
+                .minByOrNull { abs(it.latitude - requestedLat) + abs(it.longitude - requestedLon) }
+                ?: getWeatherSpecs().firstOrNull { it.latitude == 0f && it.longitude == 0f }
+        } else {
+            getWeatherSpec()
+        }
+
+        if (weatherSpec == null) {
+            LOG.warn("No weather data for requested location {}/{}", requestedLat, requestedLon)
+            return null
+        }
 
         val datasetsParam = query["datasets"]
         if (datasetsParam.isNullOrBlank()) {
@@ -115,18 +141,21 @@ object ZeppOsWeatherHandlerV5 {
     )
 
     internal fun createPlace(weatherSpec: WeatherSpec): Place {
-        val (lat, lon) = resolveCoordinates(weatherSpec)
+        val (specLat, specLon) = resolveCoordinates(weatherSpec)
+        val lat = placeLatOverride ?: specLat.toDouble()
+        val lon = placeLonOverride ?: specLon.toDouble()
         // While the location ID should be stable so that the watch can dedupe responses, this
         // is also preventing it from reloading the most updated data from the phone. Until we
         // understand the protocol better, keep the location key tied to the last weather update
         // timestamp, so that the watch refreshes it.
         val locationKeyId = effectiveTimestamp(weatherSpec) and 0xFFFFFFFFL
+        val placeName = placeNameOverride ?: weatherSpec.location
         return Place(
             locationKey = locationKeyOverride ?: "accu:$locationKeyId",
-            longitude = String.format(Locale.ROOT, "%.3f", lon),
-            latitude = String.format(Locale.ROOT, "%.3f", lat),
-            affiliation = weatherSpec.location,
-            name = weatherSpec.location,
+            longitude = String.format(Locale.ROOT, "%.4f", lon),
+            latitude = String.format(Locale.ROOT, "%.4f", lat),
+            affiliation = placeName,
+            name = placeName,
             countryCode = null,
         )
     }
