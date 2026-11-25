@@ -21,9 +21,9 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -55,13 +55,16 @@ public class ZeppOsHybridChargeService extends AbstractZeppOsService {
 
     private static final int DATA_OFFSET = 0x71;
     private static final int RECORD_SIZE = 37;
-    private static final int ENERGY_OFFSET = 1;
+    private static final int ENERGY_OFFSET = 5; // 4-byte timestamp + payload byte 1
 
     private static final int WAKE_DATA_OFFSET = 0x6b;
     private static final int WAKE_RECORD_SIZE = 31;
     private static final int WAKE_ENERGY_OFFSET = 9;
 
     private static final long REQUEST_COOLDOWN_MILLIS = 60_000L;
+
+    public static final String PREF_WAKE_VALUE = "pref_hybrid_charge_wake";
+    public static final String PREF_WAKE_TIMESTAMP = "pref_hybrid_charge_wake_ts";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile long lastRequestMillis = 0;
@@ -174,6 +177,15 @@ public class ZeppOsHybridChargeService extends AbstractZeppOsService {
             return;
         }
 
+        if ("wake".equals(label)) {
+            final long[] latest = records.get(records.size() - 1);
+            GBApplication.getDeviceSpecificSharedPrefs(getSupport().getDevice().getAddress())
+                    .edit()
+                    .putInt(PREF_WAKE_VALUE, (int) latest[1])
+                    .putLong(PREF_WAKE_TIMESTAMP, latest[0])
+                    .apply();
+        }
+
         int inserted = 0;
         try (DBHandler db = GBApplication.acquireDB()) {
             final DaoSession session = db.getDaoSession();
@@ -186,15 +198,16 @@ public class ZeppOsHybridChargeService extends AbstractZeppOsService {
             final GenericBodyEnergySampleProvider provider =
                     new GenericBodyEnergySampleProvider(getSupport().getDevice(), session);
 
-            final Set<Long> existing = new HashSet<>();
+            final Map<Long, Integer> existing = new HashMap<>();
             for (final GenericBodyEnergySample sample : provider.getAllSamples(
                     records.get(0)[0], records.get(records.size() - 1)[0])) {
-                existing.add(sample.getTimestamp());
+                existing.put(sample.getTimestamp(), sample.getEnergy());
             }
 
             final List<GenericBodyEnergySample> samples = new ArrayList<>(records.size());
             for (final long[] record : records) {
-                if (existing.contains(record[0])) {
+                final Integer oldValue = existing.get(record[0]);
+                if (oldValue != null && oldValue == (int) record[1]) {
                     continue;
                 }
                 samples.add(new GenericBodyEnergySample(record[0], device.getId(), user.getId(), (int) record[1]));

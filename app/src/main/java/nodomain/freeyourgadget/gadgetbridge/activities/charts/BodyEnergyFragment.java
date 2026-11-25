@@ -15,6 +15,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.ColorInt;
+import android.content.SharedPreferences;
+
 import androidx.annotation.Nullable;
 
 import com.github.mikephil.charting.charts.Chart;
@@ -46,6 +48,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.DeviceCoordinator;
 import nodomain.freeyourgadget.gadgetbridge.devices.TimeSampleProvider;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.model.BodyEnergySample;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsHybridChargeService;
 
 
 public class BodyEnergyFragment extends AbstractChartFragment<BodyEnergyFragment.BodyEnergyData> {
@@ -163,6 +166,12 @@ public class BodyEnergyFragment extends AbstractChartFragment<BodyEnergyFragment
                 100
         ));
         final List<StatTileData> stats = new ArrayList<>();
+        final SharedPreferences devicePrefs = GBApplication.getDeviceSpecificSharedPrefs(getChartsHost().getDevice().getAddress());
+        final int wakeValue = devicePrefs.getInt(ZeppOsHybridChargeService.PREF_WAKE_VALUE, 0);
+        final long wakeTimestamp = devicePrefs.getLong(ZeppOsHybridChargeService.PREF_WAKE_TIMESTAMP, 0);
+        if (wakeValue > 0 && wakeTimestamp >= getTSStart() * 1000L && wakeTimestamp < (getTSStart() + 86400L) * 1000L) {
+            stats.add(new StatTileData(String.valueOf(wakeValue), getString(R.string.body_energy_wake)));
+        }
         stats.add(new StatTileData(String.format("+ %s", gainedValue), getString(R.string.body_energy_gained)));
         stats.add(new StatTileData(String.format("- %s", drainedValue), getString(R.string.body_energy_lost)));
         bodyEnergyStatsContainer.removeAllViews();

@@ -2663,6 +2663,7 @@
     <string name="body_energy_legend_level">Nivel de Body Energy</string>
     <string name="body_energy">Body Energy</string>
     <string name="body_energy_gained">Ganada</string>
+    <string name="body_energy_wake">Energía al despertar</string>
     <string name="transition">Transición</string>
     <string name="activity_type_handcycling">Triciclo manual</string>
     <string name="activity_type_indoor_track">Pista cubierta</string>
