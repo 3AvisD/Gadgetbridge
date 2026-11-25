@@ -116,6 +116,7 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.service
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsFindDeviceService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsHeartRateService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsHttpService;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsHybridChargeService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsLogsService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsLoyaltyCardService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsMapsService;
@@ -206,6 +207,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
     private final ZeppOsUserInfoService userInfoService = new ZeppOsUserInfoService(this);
     private final ZeppOsVibrationPatternsService vibrationPatternsService = new ZeppOsVibrationPatternsService(this);
     private final ZeppOsBatteryService batteryService = new ZeppOsBatteryService(this);
+    private final ZeppOsHybridChargeService hybridChargeService = new ZeppOsHybridChargeService(this);
     private final ZeppOsWeatherService weatherService = new ZeppOsWeatherService(this);
     private final ZeppOsConnectionService connectionService = new ZeppOsConnectionService(this);
     private final ZeppOsWorldClocksService worldClocksService = new ZeppOsWorldClocksService(this);
@@ -221,6 +223,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
         put(servicesService.getEndpoint(), servicesService);
         put(authenticationService.getEndpoint(), authenticationService);
         put(batteryService.getEndpoint(), batteryService);
+        put(hybridChargeService.getEndpoint(), hybridChargeService);
         put(connectionService.getEndpoint(), connectionService);
         put(fileTransferService.getEndpoint(), fileTransferService);
         put(configService.getEndpoint(), configService);
@@ -345,6 +348,11 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     @Override
     public void onTestNewFunction(@Nullable Bundle options) {
+        if (options != null && options.getBoolean("hybrid_charge", false)) {
+            hybridChargeService.requestSync();
+            return;
+        }
+
         //final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("test new function");
         //configService.requestConfig(
         //        builder,
@@ -377,6 +385,11 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
         }
 
         fetcher.onFetchRecordedData(dataTypes);
+
+        if (getCoordinator().supportsBodyEnergy(getDevice())
+                && mSupportedServices.contains(hybridChargeService.getEndpoint())) {
+            hybridChargeService.requestSync();
+        }
     }
 
     @Override
@@ -1229,6 +1242,11 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
     @Override
     public void onFileDownloadFinish(final String url, final String filename, final byte[] data) {
         LOG.info("File received: url={} filename={} length={}", url, filename, data.length);
+
+        if ("health_biocharge_mins_data".equals(filename) || "health_biocharge_wakeup_data".equals(filename)) {
+            hybridChargeService.onFileDownloadFinish(filename, data);
+            return;
+        }
 
         if (filename.startsWith("screenshot-")) {
             GBDeviceEventScreenshot gbDeviceEventScreenshot = new GBDeviceEventScreenshot(data);
