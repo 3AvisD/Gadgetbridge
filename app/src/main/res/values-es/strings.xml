@@ -4609,4 +4609,20 @@
     <string name="duration_short_six_months">6m</string>
     <string name="duration_short_three_months">3m</string>
     <string name="duration_short_year">1a</string>
+    <string name="zepp_os_weather_locations">Ubicaciones del tiempo</string>
+    <string name="zepp_os_weather_locations_summary">Lista, añade, elimina y selecciona las ciudades guardadas en el reloj</string>
+    <string name="zepp_os_weather_current">Actual: %1$s</string>
+    <string name="zepp_os_weather_default">Predeterminada: %1$s</string>
+    <string name="zepp_os_weather_refresh">Actualizar lista</string>
+    <string name="zepp_os_weather_update">Actualizar tiempo</string>
+    <string name="zepp_os_weather_add">Añadir ciudad</string>
+    <string name="zepp_os_weather_delete">Eliminar</string>
+    <string name="zepp_os_weather_set_current">Usar como actual</string>
+    <string name="zepp_os_weather_set_default">Usar como predeterminada</string>
+    <string name="zepp_os_weather_select_first">Selecciona una ciudad primero</string>
+    <string name="zepp_os_weather_delete_confirm">¿Eliminar %1$s del reloj?</string>
+    <string name="zepp_os_weather_update_sent">Actualización del tiempo enviada</string>
+    <string name="zepp_os_weather_name">Nombre de la ciudad</string>
+    <string name="zepp_os_weather_key">Clave de ubicación (lat,lon,...)</string>
+    <string name="zepp_os_weather_fields_required">El nombre y la clave de ubicación son obligatorios</string>
 </resources>

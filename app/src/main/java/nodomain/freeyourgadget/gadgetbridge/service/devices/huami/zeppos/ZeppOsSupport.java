@@ -345,6 +345,30 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     @Override
     public void onTestNewFunction(@Nullable Bundle options) {
+        if (options != null && options.getBoolean("weather_locations", false)) {
+            weatherService.requestLocations();
+            return;
+        }
+        if (options != null && options.getBoolean("weather_settings", false)) {
+            weatherService.requestSettings();
+            return;
+        }
+        if (options != null && options.containsKey("weather_location_key")) {
+            final String key = options.getString("weather_location_key", "");
+            final String name = options.getString("weather_location_name", "");
+            if (options.getBoolean("weather_location_default", false)) {
+                weatherService.setDefaultLocation(key, name);
+            } else {
+                weatherService.setLocation(
+                        key,
+                        name,
+                        options.getBoolean("weather_location_current", false),
+                        options.getBoolean("weather_location_delete", false)
+                );
+            }
+            return;
+        }
+
         //final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("test new function");
         //configService.requestConfig(
         //        builder,

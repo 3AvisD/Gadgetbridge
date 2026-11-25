@@ -533,6 +533,9 @@ public abstract class ZeppOsCoordinator extends HuamiCoordinator {
             deviceSpecificSettings.addRootScreen(R.xml.devicesettings_contacts);
         }
         deviceSpecificSettings.addRootScreen(R.xml.devicesettings_offline_voice);
+        if (supportsWeather(device)) {
+            deviceSpecificSettings.addRootScreen(R.xml.devicesettings_zeppos_weather_locations);
+        }
         deviceSpecificSettings.addRootScreen(R.xml.devicesettings_device_actions_without_not_wear);
         deviceSpecificSettings.addRootScreen(R.xml.devicesettings_phone_silent_mode);
         deviceSpecificSettings.addRootScreen(R.xml.devicesettings_buttonactions_upper_long);

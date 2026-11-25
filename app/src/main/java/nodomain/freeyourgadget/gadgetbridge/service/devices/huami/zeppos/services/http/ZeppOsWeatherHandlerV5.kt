@@ -166,37 +166,70 @@ object ZeppOsWeatherHandlerV5 {
                     )
                 )
             }
-        }.take(72)
+        }.toMutableList()
+
+        // The watch expects a useful hourly list, not one entry. If the provider only
+        // supplied one hour, repeat the last known hour to complete a 24h window.
+        // This is a best-effort fallback for personal use; real provider data is kept.
+        while (hours.size < 24) {
+            val last = hours.last()
+            hours.add(last.copy(forecastStart = last.forecastStart.plusHours(1)))
+        }
 
         return HourlyWeather(
+            metadata = createMetadata(weatherSpec),
+            hours = hours.take(72)
+        )
+    }
+
+    private fun createHourlyAirQuality(weatherSpec: WeatherSpec): HourlyAirQuality {
+        val airQuality = weatherSpec.airQuality
+        val cutoff = weatherSpec.timestamp - Math.floorMod(weatherSpec.timestamp, 3600)
+        val aqi = if (airQuality != null && airQuality.aqi >= 0) airQuality.aqi else 50
+        val hours = (0 until 24).map { i ->
+            HourlyAirQualityHour(
+                forecastStart = toOffsetDateTime(Date((cutoff + i * 3600L) * 1000L)),
+                aqi = aqi.toString(),
+                co = aqiComponent(airQuality?.co ?: -1f),
+                no2 = aqiComponent(airQuality?.no2 ?: -1f),
+                o3 = aqiComponent(airQuality?.o3 ?: -1f),
+                pm10 = aqiComponent(airQuality?.pm10 ?: -1f),
+                pm25 = aqiComponent(airQuality?.pm25 ?: -1f),
+                so2 = aqiComponent(airQuality?.so2 ?: -1f),
+            )
+        }
+
+        return HourlyAirQuality(
             metadata = createMetadata(weatherSpec),
             hours = hours
         )
     }
 
-    private fun createHourlyAirQuality(weatherSpec: WeatherSpec): HourlyAirQuality {
-        // TODO WeatherSpec does not yet carry hourly air-quality samples. Return the
-        // metadata + empty hours array so the firmware sees the expected shape and
-        // does not flag the widget as "no companion data".
-        return HourlyAirQuality(
-            metadata = createMetadata(weatherSpec),
-            hours = emptyList()
-        )
+    private fun aqiComponent(value: Float): String = if (value >= 0f) value.toString() else "0"
+
+    private fun forecastDays(weatherSpec: WeatherSpec): List<WeatherSpec.Daily> {
+        val days = (listOf(weatherSpec.todayAsDaily()) + weatherSpec.forecasts).toMutableList()
+        while (days.size < 7) {
+            days.add(days.last())
+        }
+        return days
     }
 
     internal fun createDailyIndices(weatherSpec: WeatherSpec): DailyIndices {
         return DailyIndices(
             metadata = createMetadata(weatherSpec),
-            days = (listOf(weatherSpec.todayAsDaily()) + weatherSpec.forecasts).mapIndexed { i, day ->
+            days = forecastDays(weatherSpec).mapIndexed { i, day ->
                 val dayTimestamp = weatherSpec.timestamp * 1000L + i * 86400_000L
                 return@mapIndexed DailyIndicesDay(
                     forecastStart = toOffsetDateTime(DateTimeUtils.dayStart(Date(dayTimestamp))),
                     forecastEnd = toOffsetDateTime(DateTimeUtils.dayEnd(Date(dayTimestamp))),
-                    outdoorSportIndex = null,
+                    // The watch's parser expects strings here; null can make the app
+                    // discard the whole indices dataset and keep the weather widget empty.
+                    outdoorSportIndex = "0",
                     uvLevel = day.uvIndex.roundToInt().toString(),
-                    carWashingIndex = null,
-                    fishingIndex = null,
-                    allergyIndex = null
+                    carWashingIndex = "0",
+                    fishingIndex = "0",
+                    allergyIndex = "0"
                 )
             }.toList()
         )
@@ -205,7 +238,7 @@ object ZeppOsWeatherHandlerV5 {
     private fun createDailyWeather(weatherSpec: WeatherSpec): DailyWeather {
         return DailyWeather(
             metadata = createMetadata(weatherSpec),
-            days = (listOf(weatherSpec.todayAsDaily()) + weatherSpec.forecasts).take(10).mapIndexed { i, day ->
+            days = forecastDays(weatherSpec).take(10).mapIndexed { i, day ->
                 val dayTimestamp = weatherSpec.timestamp * 1000L + i * 86400_000L
                 val calendar = GregorianCalendar()
                 calendar.setTime(Date(dayTimestamp))
@@ -290,7 +323,7 @@ object ZeppOsWeatherHandlerV5 {
         // a 7-day skeleton with placeholder AQI 50 ("good") so the Bip 6 widget has
         // the shape it expects. Real data ingestion is future work — once
         // WeatherSpec.Daily exposes pollutant fields, populate from there.
-        val days = (listOf(weatherSpec.todayAsDaily()) + weatherSpec.forecasts)
+        val days = forecastDays(weatherSpec)
         return DailyAirQuality(
             metadata = createMetadata(weatherSpec),
             days = days.mapIndexed { i, _ ->
