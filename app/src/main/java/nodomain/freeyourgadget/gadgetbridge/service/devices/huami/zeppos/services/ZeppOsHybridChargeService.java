@@ -34,6 +34,7 @@ import nodomain.freeyourgadget.gadgetbridge.devices.GenericBodyEnergySampleProvi
 import nodomain.freeyourgadget.gadgetbridge.entities.DaoSession;
 import nodomain.freeyourgadget.gadgetbridge.entities.Device;
 import nodomain.freeyourgadget.gadgetbridge.entities.GenericBodyEnergySample;
+import nodomain.freeyourgadget.gadgetbridge.entities.GenericBodyEnergySampleDao;
 import nodomain.freeyourgadget.gadgetbridge.entities.User;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.AbstractZeppOsService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsSupport;
@@ -198,19 +199,48 @@ public class ZeppOsHybridChargeService extends AbstractZeppOsService {
             final GenericBodyEnergySampleProvider provider =
                     new GenericBodyEnergySampleProvider(getSupport().getDevice(), session);
 
+            final long rangeStart = readLe32(data, dataOffset) * 1000L;
+            final long rangeEnd = readLe32(data, dataOffset + (count - 1) * recordSize) * 1000L;
+            final List<GenericBodyEnergySample> existingSamples = provider.getAllSamples(rangeStart, rangeEnd);
             final Map<Long, Integer> existing = new HashMap<>();
-            for (final GenericBodyEnergySample sample : provider.getAllSamples(
-                    records.get(0)[0], records.get(records.size() - 1)[0])) {
+            for (final GenericBodyEnergySample sample : existingSamples) {
                 existing.put(sample.getTimestamp(), sample.getEnergy());
             }
 
+            final Map<Long, Integer> incoming = new HashMap<>();
             final List<GenericBodyEnergySample> samples = new ArrayList<>(records.size());
             for (final long[] record : records) {
+                incoming.put(record[0], (int) record[1]);
                 final Integer oldValue = existing.get(record[0]);
                 if (oldValue != null && oldValue == (int) record[1]) {
                     continue;
                 }
                 samples.add(new GenericBodyEnergySample(record[0], device.getId(), user.getId(), (int) record[1]));
+            }
+
+            if ("minute".equals(label)) {
+                // Remove stale rows from earlier parses (including sentinel 255 records) and
+                // preserve the wake-up sample, which is written by the wake file.
+                final long wakeTimestamp = GBApplication.getDeviceSpecificSharedPrefs(
+                        getSupport().getDevice().getAddress()).getLong(PREF_WAKE_TIMESTAMP, 0);
+                final List<GenericBodyEnergySample> stale = new ArrayList<>();
+                for (final GenericBodyEnergySample sample : existingSamples) {
+                    if (!incoming.containsKey(sample.getTimestamp()) && sample.getTimestamp() != wakeTimestamp) {
+                        stale.add(sample);
+                    }
+                }
+                if (!stale.isEmpty()) {
+                    final List<Long> staleTimestamps = new ArrayList<>(stale.size());
+                    for (final GenericBodyEnergySample sample : stale) {
+                        staleTimestamps.add(sample.getTimestamp());
+                    }
+                    provider.getSampleDao().queryBuilder()
+                            .where(GenericBodyEnergySampleDao.Properties.Timestamp.in(staleTimestamps),
+                                    GenericBodyEnergySampleDao.Properties.DeviceId.eq(device.getId()))
+                            .buildDelete()
+                            .executeDeleteWithoutDetachingEntities();
+                    LOG.info("HybridCharge minute: removed {} stale samples", stale.size());
+                }
             }
 
             if (!samples.isEmpty()) {
