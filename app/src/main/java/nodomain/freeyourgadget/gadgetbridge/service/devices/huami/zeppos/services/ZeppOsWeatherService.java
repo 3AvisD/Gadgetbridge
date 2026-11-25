@@ -167,6 +167,11 @@ public class ZeppOsWeatherService extends AbstractZeppOsService {
         write("weather get settings", new byte[]{CMD_GET_SETTINGS});
     }
 
+    public void sendRaw(final byte[] payload) {
+        LOG.info("Weather raw payload: {}", toHex(payload));
+        write("weather raw", payload);
+    }
+
     public void setLocation(final String key, final String name, final boolean current, final boolean delete) {
         LOG.info("Weather set location: key={} name={} current={} delete={}", key, name, current, delete);
         final byte[] keyBytes = key.getBytes(StandardCharsets.UTF_8);
@@ -209,27 +214,35 @@ public class ZeppOsWeatherService extends AbstractZeppOsService {
         return sb.toString();
     }
 
-    private void applyLocationKeyOverride(final String locationName) {
+    private void deleteLocationsAt(final double lat, final double lon) {
         try {
             final JSONArray locations = new JSONArray(prefs().getString(PREF_LOCATIONS, "[]"));
             for (int i = 0; i < locations.length(); i++) {
-                final JSONObject object = locations.getJSONObject(i);
-                if (locationName.equals(object.optString("name"))) {
-                    final String key = object.optString("key");
-                    final int separator = key.lastIndexOf(':');
-                    if (separator >= 0 && separator + 1 < key.length()) {
-                        final String override = key;
-                        LOG.info("Weather place locationKey override: {}", override);
-                        ZeppOsWeatherHandlerV5.setLocationKeyOverride(override);
-                        return;
-                    }
+                final JSONObject location = locations.getJSONObject(i);
+                final String key = location.optString("key");
+                final String[] parts = key.split(",");
+                if (parts.length < 2) {
+                    continue;
+                }
+                if (Math.abs(Double.parseDouble(parts[0]) - lat) < 0.001
+                        && Math.abs(Double.parseDouble(parts[1]) - lon) < 0.001) {
+                    final String name = location.optString("name");
+                    final ByteArrayOutputStream delete = new ByteArrayOutputStream();
+                    delete.write(CMD_SET_CURRENT_LOCATION);
+                    delete.write(key.getBytes(StandardCharsets.UTF_8), 0, key.getBytes(StandardCharsets.UTF_8).length);
+                    delete.write(0x00);
+                    delete.write(name.getBytes(StandardCharsets.UTF_8), 0, name.getBytes(StandardCharsets.UTF_8).length);
+                    delete.write(0x00);
+                    delete.write(0x00);
+                    write("weather delete old location", delete.toByteArray());
+                    LOG.info("Deleting old weather location {} ({}) before refresh", name, key);
                 }
             }
         } catch (final Exception e) {
-            LOG.warn("Failed to resolve weather location key", e);
+            LOG.warn("Failed to delete old weather locations", e);
         }
-        ZeppOsWeatherHandlerV5.setLocationKeyOverride(null);
     }
+
 
     public void onSendWeather() {
         final WeatherSpec weatherSpec = Weather.getWeatherSpec();
@@ -254,10 +267,11 @@ public class ZeppOsWeatherService extends AbstractZeppOsService {
         final long now = System.currentTimeMillis() / 1000L;
         final long age = now - weatherSpec.getTimestamp();
         final boolean stale = Math.abs(age) > 2 * 3600L;
-        final long locationKeyId = (stale ? now : weatherSpec.getTimestamp()) & 0xFFFFFFFFL;
-        final String locationKey = String.format(Locale.ROOT, "%.4f,%.4f,xiaomi_accu:%d", lat, lon, locationKeyId);
         final String locationName = Objects.requireNonNullElse(weatherSpec.getLocation(), "Unknown");
-        applyLocationKeyOverride(locationName);
+        deleteLocationsAt(lat, lon);
+        final String locationKey = String.format(Locale.ROOT, "%.4f,%.4f,xiaomi_accu:%d", lat, lon, now);
+        LOG.info("Weather place locationKey: {}", locationKey);
+        ZeppOsWeatherHandlerV5.setLocationKeyOverride(locationKey);
 
         // The watch discards weather whose reported time and forecast timestamps are old.
         // If the provider cache is stale, rebase it to now so the watch accepts the update.
@@ -285,15 +299,9 @@ public class ZeppOsWeatherService extends AbstractZeppOsService {
             currentLocation.write((byte) 0x01);
             write("set current weather location", currentLocation.toByteArray());
 
-            final String defaultKey = prefs().getString(PREF_DEFAULT_KEY, locationKey);
-            final String defaultName = prefs().getString(PREF_DEFAULT_NAME, locationName);
-            final byte[] defaultKeyBytes = defaultKey.getBytes(StandardCharsets.UTF_8);
-            final byte[] defaultNameBytes = defaultName.getBytes(StandardCharsets.UTF_8);
-
-            // Zepp sends 0x09 with flag 0x06 and two key/name pairs: current and default.
             final ByteArrayOutputStream settings = new ByteArrayOutputStream();
             settings.write(CMD_SET_DEFAULT_LOCATION);
-            settings.write((byte) 0x06);
+            settings.write((byte) 0x04);
             settings.write((byte) 0x00);
             settings.write((byte) 0x00);
             settings.write((byte) 0x00);
@@ -301,11 +309,7 @@ public class ZeppOsWeatherService extends AbstractZeppOsService {
             settings.write((byte) 0x00);
             settings.write(nameBytes);
             settings.write((byte) 0x00);
-            settings.write(defaultKeyBytes);
-            settings.write((byte) 0x00);
-            settings.write(defaultNameBytes);
-            settings.write((byte) 0x00);
-            write("set current and default weather locations", settings.toByteArray());
+            write("set default weather location", settings.toByteArray());
         } catch (final Exception e) {
             LOG.error("Failed to set weather location", e);
         }

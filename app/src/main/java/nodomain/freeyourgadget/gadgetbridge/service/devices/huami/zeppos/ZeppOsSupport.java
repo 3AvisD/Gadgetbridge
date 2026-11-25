@@ -357,6 +357,10 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
             weatherService.onSendWeather();
             return;
         }
+        if (options != null && options.containsKey("weather_raw")) {
+            weatherService.sendRaw(GB.hexStringToByteArray(options.getString("weather_raw", "")));
+            return;
+        }
         if (options != null && options.containsKey("weather_location_key")) {
             final String key = options.getString("weather_location_key", "");
             final String name = options.getString("weather_location_name", "");

@@ -215,8 +215,8 @@ public class ZeppOsHttpService extends AbstractZeppOsService {
     }
 
     private void applyWeatherPlaceOverride(final String path) {
-        final String[] parts = path.split("/");
-        if (parts.length < 6) {
+        final String[] parts = path.replaceFirst("^/", "").split("/");
+        if (parts.length < 5) {
             return;
         }
         final double lat;
@@ -250,13 +250,13 @@ public class ZeppOsHttpService extends AbstractZeppOsService {
             LOG.warn("Failed to match weather location", e);
         }
 
-        if (name == null) {
-            final WeatherSpec current = Weather.getWeatherSpec();
-            final String currentName = prefs.getString(ZeppOsWeatherService.PREF_CURRENT_NAME, null);
-            if (current != null && currentName != null
-                    && Math.abs(current.getLatitude() - lat) < 0.05
-                    && Math.abs(current.getLongitude() - lon) < 0.05) {
-                name = currentName;
+        final WeatherSpec current = Weather.getWeatherSpec();
+        final String currentName = prefs.getString(ZeppOsWeatherService.PREF_CURRENT_NAME, null);
+        if (current != null && currentName != null
+                && Math.abs(current.getLatitude() - lat) < 0.05
+                && Math.abs(current.getLongitude() - lon) < 0.05) {
+            name = currentName;
+            if (key == null) {
                 key = String.format(java.util.Locale.ROOT, "%.4f,%.4f,xiaomi_accu:%d",
                         lat, lon, System.currentTimeMillis() / 1000L);
             }
