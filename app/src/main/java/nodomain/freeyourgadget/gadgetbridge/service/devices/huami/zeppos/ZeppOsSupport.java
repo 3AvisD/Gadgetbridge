@@ -37,6 +37,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -171,6 +172,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     private ZeppOsWifiFtpSession wifiFtpSession;
     private ExecutorService ftpExecutor;
+    private final ExecutorService consoleExecutor = Executors.newSingleThreadExecutor();
     private ZeppOsFtpMusicManager ftpMusicManager;
 
     // Services
@@ -298,6 +300,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     @Override
     public void dispose() {
+        consoleExecutor.shutdownNow();
         sleepAsAndroidSender.stopTracking();
         if (wifiFtpSession != null) {
             WifiSessionRegistry.unregister(gbDevice.getAddress(), wifiFtpSession);
@@ -345,6 +348,12 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     @Override
     public void onTestNewFunction(@Nullable Bundle options) {
+        if (options != null && options.containsKey("console_script")) {
+            final String script = options.getString("console_script", "");
+            consoleExecutor.execute(() -> runConsoleScript(script));
+            return;
+        }
+
         //final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("test new function");
         //configService.requestConfig(
         //        builder,
@@ -359,6 +368,69 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
         //        Collections.singletonList(ZeppOsConfigService.ConfigArg.WORKOUT_HEART_RATE_ZONES)
         //);
         //builder.queue();
+    }
+
+    private void runConsoleScript(final String script) {
+        short endpoint = 0;
+        boolean encrypted = false;
+        int defaultDelay = 300;
+        try {
+            for (final String rawLine : script.split("\n")) {
+                final String line = rawLine.trim();
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                final int separator = line.indexOf('=');
+                if (separator < 0) {
+                    ZeppOsConsole.INSTANCE.append("! invalid line: " + line);
+                    continue;
+                }
+                final String key = line.substring(0, separator).trim().toLowerCase(Locale.ROOT);
+                final String value = line.substring(separator + 1).trim();
+                switch (key) {
+                    case "endpoint":
+                        endpoint = (short) Integer.parseInt(value.replace("0x", ""), 16);
+                        ZeppOsConsole.INSTANCE.append("endpoint=0x" + String.format(Locale.ROOT, "%04x", endpoint & 0xffff));
+                        break;
+                    case "encrypted":
+                        encrypted = Boolean.parseBoolean(value);
+                        ZeppOsConsole.INSTANCE.append("encrypted=" + encrypted);
+                        break;
+                    case "delay":
+                        defaultDelay = Integer.parseInt(value);
+                        ZeppOsConsole.INSTANCE.append("delay=" + defaultDelay + "ms");
+                        break;
+                    case "wait":
+                        Thread.sleep(Integer.parseInt(value));
+                        break;
+                    case "send":
+                    case "text": {
+                        final byte[] data = key.equals("text")
+                                ? value.getBytes(StandardCharsets.UTF_8)
+                                : GB.hexStringToByteArray(value.replaceAll("[^0-9a-fA-F]", ""));
+                        if (data.length == 0) {
+                            ZeppOsConsole.INSTANCE.append("! empty " + key);
+                            break;
+                        }
+                        ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT,
+                                "TX %04x  %s%s", endpoint & 0xffff, GB.hexdump(data),
+                                key.equals("text") ? "  | " + value : ""));
+                        final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("console command");
+                        writeToChunked2021(builder, endpoint, data, encrypted);
+                        builder.queue();
+                        Thread.sleep(defaultDelay);
+                        break;
+                    }
+                    default:
+                        ZeppOsConsole.INSTANCE.append("! unknown key: " + key);
+                }
+            }
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (final Exception e) {
+            ZeppOsConsole.INSTANCE.append("! error: " + e);
+        }
+        ZeppOsConsole.INSTANCE.append("-- script finished --");
     }
 
     @Override
@@ -1211,6 +1283,8 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
             LOG.warn("Empty or null payload for {}", String.format("0x%04x", type));
             return;
         }
+
+        ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT, "RX %04x  %s", type, GB.hexdump(payload)));
 
         final AbstractZeppOsService service = mServiceMap.get(type);
         if (service != null) {

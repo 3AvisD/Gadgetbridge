@@ -6922,4 +6922,12 @@ The result is the average of all the measurements.</string>
     <string name="magic_touch_head_init_title">Massage head init</string>
     <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
     <string name="magic_touch_turn_on_first">Turn the massager on first</string>
+    <string name="zepp_os_command_console">Zepp OS command console</string>
+    <string name="zepp_os_command_console_summary">Send raw 2021 payload sequences and read watch responses</string>
+    <string name="zepp_os_console_endpoint">Endpoint</string>
+    <string name="zepp_os_console_encrypted">Encrypted</string>
+    <string name="zepp_os_console_delay">Delay ms</string>
+    <string name="zepp_os_console_run">Run</string>
+    <string name="zepp_os_console_clear">Clear</string>
+    <string name="zepp_os_console_started">Script started; check the log</string>
 </resources>

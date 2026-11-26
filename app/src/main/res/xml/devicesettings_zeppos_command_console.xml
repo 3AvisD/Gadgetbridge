@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <Preference
+        android:key="pref_zepp_os_command_console"
+        android:persistent="false"
+        android:title="@string/zepp_os_command_console"
+        android:summary="@string/zepp_os_command_console_summary" />
+</PreferenceScreen>
