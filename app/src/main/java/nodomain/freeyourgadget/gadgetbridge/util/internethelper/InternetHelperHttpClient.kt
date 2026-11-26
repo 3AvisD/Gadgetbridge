@@ -16,6 +16,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * An HTTP response from [InternetHelperHttpClient]. The header names are in lower case.
@@ -58,9 +59,35 @@ object InternetHelperHttpClient {
         networkRequestId: String? = null,
         timeoutMs: Long = 30_000L,
     ): InternetHelperHttpResponse {
+        return request(
+            url = url,
+            method = HttpRequest.Method.GET,
+            headers = headers,
+            networkRequestId = networkRequestId,
+            timeoutMs = timeoutMs,
+        )
+    }
+
+    /**
+     * Sends an arbitrary HTTP request and blocks until the response headers arrive.
+     *
+     * The request body, if any, is streamed to the Internet Helper through a pipe. The
+     * response body is kept open and must be consumed and closed by the caller.
+     */
+    @JvmStatic
+    @Throws(IOException::class, InterruptedException::class)
+    fun request(
+        url: String,
+        method: HttpRequest.Method,
+        headers: Map<String, String> = emptyMap(),
+        body: ByteArray? = null,
+        allowInsecure: Boolean = false,
+        networkRequestId: String? = null,
+        timeoutMs: Long = 30_000L,
+    ): InternetHelperHttpResponse {
         val binding = InternetHelperBinding.bind(ACTION, { IHttpService.Stub.asInterface(it) })
         try {
-            return send(binding, HttpRequest(url, HttpRequest.Method.GET, headers), networkRequestId, timeoutMs)
+            return send(binding, url, method, headers, body, allowInsecure, networkRequestId, timeoutMs)
         } catch (e: InterruptedException) {
             binding.unbind()
             throw e
@@ -72,7 +99,11 @@ object InternetHelperHttpClient {
 
     private fun send(
         binding: InternetHelperBinding<IHttpService>,
-        request: HttpRequest,
+        url: String,
+        method: HttpRequest.Method,
+        headers: Map<String, String>,
+        body: ByteArray?,
+        allowInsecure: Boolean,
         networkRequestId: String?,
         timeoutMs: Long,
     ): InternetHelperHttpResponse {
@@ -85,7 +116,7 @@ object InternetHelperHttpClient {
             override fun onResponse(response: HttpResponse) {
                 synchronized(lock) {
                     if (abandoned) {
-                        LOG.debug("Closing the late response to GET {}", request.url)
+                        LOG.debug("Closing the late response to {} {}", method, url)
                         response.body?.close()
                         return
                     }
@@ -98,6 +129,23 @@ object InternetHelperHttpClient {
                 error = message ?: "HTTP request failed"
                 latch.countDown()
             }
+        }
+
+        val pipe = if (body != null) ParcelFileDescriptor.createPipe() else null
+        val request = HttpRequest(url, method, headers, pipe?.get(0), allowInsecure)
+        val writer = if (pipe != null && body != null) {
+            thread(name = "InternetHelperRequestBody", isDaemon = true) {
+                try {
+                    ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { output ->
+                        output.write(body)
+                    }
+                } catch (e: IOException) {
+                    // This is expected when the Helper rejects the request early.
+                    LOG.debug("Failed to write request body for {} {}", method, url, e)
+                }
+            }
+        } else {
+            null
         }
 
         try {
@@ -115,8 +163,14 @@ object InternetHelperHttpClient {
                 binding.service.sendOnNetwork(request, networkRequestId, callback)
             }
         } catch (e: RemoteException) {
-            LOG.error("Failed to send GET {}", request.url, e)
-            throw InternetHelperException(e.message ?: "Failed to send GET ${request.url}")
+            LOG.error("Failed to send {} {}", method, url, e)
+            throw InternetHelperException(e.message ?: "Failed to send $method $url")
+        } finally {
+            try {
+                pipe?.get(0)?.close()
+            } catch (e: IOException) {
+                LOG.debug("Failed to close request body pipe for {} {}", method, url, e)
+            }
         }
 
         fun abandon() {
@@ -124,6 +178,7 @@ object InternetHelperHttpClient {
                 abandoned = true
                 result?.body?.close()
             }
+            writer?.interrupt()
         }
 
         // The Internet Helper does not cancel a request - it writes the body into the pipe until the pipe is
@@ -132,22 +187,23 @@ object InternetHelperHttpClient {
         val answered = try {
             latch.await(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
-            LOG.debug("Interrupted while waiting for GET {}", request.url)
+            LOG.debug("Interrupted while waiting for {} {}", method, url)
             abandon()
             throw e
         }
         if (!answered) {
-            LOG.error("Timeout after {} ms for GET {}", timeoutMs, request.url)
+            LOG.error("Timeout after {} ms for {} {}", timeoutMs, method, url)
             abandon()
-            throw InternetHelperException("Timeout for GET ${request.url}")
+            throw InternetHelperException("Timeout for $method $url")
         }
         error?.let {
-            LOG.error("GET {} failed: {}", request.url, it)
+            LOG.error("{} {} failed: {}", method, url, it)
             throw InternetHelperException(it)
         }
         val r = result!!
-        LOG.debug("GET {} returned {} {}", request.url, r.status, r.headers)
-        val body = r.body?.let { ParcelFileDescriptor.AutoCloseInputStream(it) } ?: ByteArrayInputStream(ByteArray(0))
-        return InternetHelperHttpResponse(r.status, r.headers, body, binding)
+        LOG.debug("{} {} returned {} {}", method, url, r.status, r.headers)
+        writer?.join(1_000L)
+        val responseBody = r.body?.let { ParcelFileDescriptor.AutoCloseInputStream(it) } ?: ByteArrayInputStream(ByteArray(0))
+        return InternetHelperHttpResponse(r.status, r.headers, responseBody, binding)
     }
 }
