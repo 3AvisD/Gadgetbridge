@@ -129,9 +129,10 @@ class WorkoutTabOverviewFragment : Fragment(), WorkoutTabScreenshotProvider {
             ?.filter { it.isNotEmpty() }
             ?.toSet()
             .orEmpty()
-        if (muscles.isNotEmpty()) {
+        if (!setsEntries.isNullOrEmpty()) {
             binding.muscleContainer.visibility = View.VISIBLE
             binding.muscleBody.setMuscles(muscles)
+            binding.muscleEmpty.visibility = if (muscles.isEmpty()) View.VISIBLE else View.GONE
         } else {
             binding.muscleContainer.visibility = View.GONE
         }

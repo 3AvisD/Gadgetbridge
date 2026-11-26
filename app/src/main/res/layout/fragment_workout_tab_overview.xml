@@ -136,6 +136,17 @@
                     android:layout_width="match_parent"
                     android:layout_height="260dp"
                     android:contentDescription="@string/workout_muscles_used" />
+
+                <TextView
+                    android:id="@+id/muscleEmpty"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:paddingTop="4dp"
+                    android:text="@string/workout_muscles_none"
+                    android:textColor="?attr/colorOnSurfaceVariant"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
             </LinearLayout>
 
             <!-- details -->

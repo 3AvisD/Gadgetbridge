@@ -4610,4 +4610,5 @@
     <string name="duration_short_three_months">3m</string>
     <string name="duration_short_year">1a</string>
     <string name="workout_muscles_used">Músculos trabajados</string>
+    <string name="workout_muscles_none">No se seleccionó ningún ejercicio en el reloj para este entrenamiento</string>
 </resources>
