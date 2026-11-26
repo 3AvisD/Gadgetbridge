@@ -284,16 +284,38 @@ object ZeppOsWeatherHandlerV5 {
             metadata = createMetadata(weatherSpec),
             days = forecastDays(weatherSpec).mapIndexed { i, day ->
                 val dayTimestamp = effectiveTimestamp(weatherSpec) * 1000L + i * 86400_000L
+                val uv = if (day.uvIndex > 0f) day.uvIndex else weatherSpec.uvIndex
+                val rain = day.precipProbability
+                val wind = day.windSpeed
                 return@mapIndexed DailyIndicesDay(
                     forecastStart = toOffsetDateTime(DateTimeUtils.dayStart(Date(dayTimestamp))),
                     forecastEnd = toOffsetDateTime(DateTimeUtils.dayEnd(Date(dayTimestamp))),
                     // The watch's parser expects strings here; null can make the app
                     // discard the whole indices dataset and keep the weather widget empty.
-                    outdoorSportIndex = "0",
-                    uvLevel = day.uvIndex.roundToInt().toString(),
-                    carWashingIndex = "0",
-                    fishingIndex = "0",
-                    allergyIndex = "0"
+                    // 1 is the best rating and 5 the worst.
+                    outdoorSportIndex = when {
+                        rain >= 70 || wind >= 35f -> "5"
+                        rain >= 50 || wind >= 25f -> "4"
+                        rain >= 30 || wind >= 15f -> "3"
+                        rain >= 10 -> "2"
+                        else -> "1"
+                    },
+                    uvLevel = uv.roundToInt().toString(),
+                    carWashingIndex = when {
+                        rain >= 60 -> "5"
+                        rain >= 40 -> "4"
+                        rain >= 20 -> "3"
+                        rain >= 10 -> "2"
+                        else -> "1"
+                    },
+                    fishingIndex = when {
+                        rain >= 70 || wind >= 35f -> "5"
+                        rain >= 50 || wind >= 25f -> "4"
+                        rain >= 30 || wind >= 15f -> "3"
+                        rain >= 10 -> "2"
+                        else -> "1"
+                    },
+                    allergyIndex = "1"
                 )
             }.toList()
         )

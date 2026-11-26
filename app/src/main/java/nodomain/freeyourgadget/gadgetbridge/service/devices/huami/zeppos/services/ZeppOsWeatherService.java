@@ -247,9 +247,24 @@ public class ZeppOsWeatherService extends AbstractZeppOsService {
     public void refreshAllWeather() {
         try {
             final JSONArray locations = new JSONArray(prefs().getString(PREF_LOCATIONS, "[]"));
-            final long now = System.currentTimeMillis() / 1000L;
+            final String defaultName = prefs().getString(PREF_DEFAULT_NAME, null);
+            final java.util.List<JSONObject> ordered = new java.util.ArrayList<>();
+            JSONObject defaultLocation = null;
             for (int i = 0; i < locations.length(); i++) {
                 final JSONObject location = locations.getJSONObject(i);
+                if (defaultName != null && defaultName.equals(location.optString("name"))) {
+                    defaultLocation = location;
+                } else {
+                    ordered.add(location);
+                }
+            }
+            if (defaultLocation != null) {
+                // Apply the original default last, so refreshing does not change it.
+                ordered.add(defaultLocation);
+            }
+            final long now = System.currentTimeMillis() / 1000L;
+            for (int i = 0; i < ordered.size(); i++) {
+                final JSONObject location = ordered.get(i);
                 final String key = location.optString("key");
                 final String name = location.optString("name");
                 final String[] parts = key.split(",");
