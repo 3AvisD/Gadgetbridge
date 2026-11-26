@@ -244,6 +244,62 @@ public class ZeppOsWeatherService extends AbstractZeppOsService {
     }
 
 
+    public void refreshAllWeather() {
+        try {
+            final JSONArray locations = new JSONArray(prefs().getString(PREF_LOCATIONS, "[]"));
+            final long now = System.currentTimeMillis() / 1000L;
+            for (int i = 0; i < locations.length(); i++) {
+                final JSONObject location = locations.getJSONObject(i);
+                final String key = location.optString("key");
+                final String name = location.optString("name");
+                final String[] parts = key.split(",");
+                if (parts.length < 2) {
+                    continue;
+                }
+                final double lat = Double.parseDouble(parts[0]);
+                final double lon = Double.parseDouble(parts[1]);
+                deleteLocationsAt(lat, lon);
+                final String newKey = String.format(Locale.ROOT,
+                        "%.4f,%.4f,xiaomi_accu:%d", lat, lon, now + i);
+                sendAddLocation(newKey, name);
+                sendDefaultLocation(newKey, name);
+                LOG.info("Refreshing weather location {} ({})", name, newKey);
+            }
+            requestLocations();
+        } catch (final Exception e) {
+            LOG.error("Failed to refresh all weather locations", e);
+        }
+    }
+
+    private void sendAddLocation(final String key, final String name) {
+        final byte[] keyBytes = key.getBytes(StandardCharsets.UTF_8);
+        final byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(CMD_SET_CURRENT_LOCATION);
+        out.write(keyBytes, 0, keyBytes.length);
+        out.write(0x00);
+        out.write(nameBytes, 0, nameBytes.length);
+        out.write(0x00);
+        out.write(0x01);
+        write("weather add location", out.toByteArray());
+    }
+
+    private void sendDefaultLocation(final String key, final String name) {
+        final byte[] keyBytes = key.getBytes(StandardCharsets.UTF_8);
+        final byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(CMD_SET_DEFAULT_LOCATION);
+        out.write(0x04);
+        out.write(0x00);
+        out.write(0x00);
+        out.write(0x00);
+        out.write(keyBytes, 0, keyBytes.length);
+        out.write(0x00);
+        out.write(nameBytes, 0, nameBytes.length);
+        out.write(0x00);
+        write("weather set default location", out.toByteArray());
+    }
+
     public void onSendWeather() {
         final WeatherSpec weatherSpec = Weather.getWeatherSpec();
         if (weatherSpec == null) {

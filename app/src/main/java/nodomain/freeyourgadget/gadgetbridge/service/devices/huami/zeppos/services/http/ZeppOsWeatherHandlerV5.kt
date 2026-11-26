@@ -36,6 +36,9 @@ object ZeppOsWeatherHandlerV5 {
     private var timestampOverride: Long? = null
 
     @Volatile
+    private var weatherSpecOverride: WeatherSpec? = null
+
+    @Volatile
     private var placeNameOverride: String? = null
 
     @Volatile
@@ -47,6 +50,11 @@ object ZeppOsWeatherHandlerV5 {
     @JvmStatic
     fun setLocationKeyOverride(key: String?) {
         locationKeyOverride = key
+    }
+
+    @JvmStatic
+    fun setWeatherSpecOverride(spec: WeatherSpec?) {
+        weatherSpecOverride = spec
     }
 
     @JvmStatic
@@ -87,7 +95,7 @@ object ZeppOsWeatherHandlerV5 {
 
         val requestedLat = pathParts.getOrNull(3)?.toDoubleOrNull()
         val requestedLon = pathParts.getOrNull(4)?.toDoubleOrNull()
-        val weatherSpec = if (requestedLat != null && requestedLon != null) {
+        val weatherSpec = weatherSpecOverride ?: if (requestedLat != null && requestedLon != null) {
             getWeatherSpecs()
                 .filter { abs(it.latitude - requestedLat) < 0.05 && abs(it.longitude - requestedLon) < 0.05 }
                 .minByOrNull { abs(it.latitude - requestedLat) + abs(it.longitude - requestedLon) }

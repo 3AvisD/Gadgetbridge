@@ -145,28 +145,6 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
         } catch (final Exception ignored) {
         }
 
-        // The watch keeps the current location outside the saved city list. Add it so all
-        // locations are visible in the UI.
-        final String currentName = prefs.getString(ZeppOsWeatherService.PREF_CURRENT_NAME, null);
-        if (currentName != null) {
-            boolean present = false;
-            for (final Location location : locations) {
-                if (currentName.equals(location.name)) {
-                    present = true;
-                    break;
-                }
-            }
-            if (!present) {
-                final WeatherSpec weatherSpec = Weather.getWeatherSpec();
-                if (weatherSpec != null) {
-                    final String key = String.format(Locale.ROOT, "%.4f,%.4f,xiaomi_accu:%d",
-                            weatherSpec.getLatitude(), weatherSpec.getLongitude(),
-                            System.currentTimeMillis() / 1000L);
-                    locations.add(new Location(key, currentName));
-                }
-            }
-        }
-
         final List<String> labels = new ArrayList<>(locations.size());
         for (final Location location : locations) {
             labels.add(location.name + "\n" + location.key);
@@ -190,7 +168,9 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
     }
 
     private void updateWeather() {
-        GBApplication.deviceService(device).onSendWeather();
+        final Bundle options = new Bundle();
+        options.putBoolean("weather_refresh_all", true);
+        GBApplication.deviceService(device).onTestNewFunction(options);
         Toast.makeText(this, R.string.zepp_os_weather_update_sent, Toast.LENGTH_SHORT).show();
     }
 
