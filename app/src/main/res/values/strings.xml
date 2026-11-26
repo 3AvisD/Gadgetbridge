@@ -3498,6 +3498,7 @@
     <string name="workoutSets">Sets</string>
     <string name="workout_set_i">Set %1d</string>
     <string name="workout_set_reps">Repetitions</string>
+    <string name="workout_exercise">Exercise</string>
     <string name="workout_set_repetitions">%1d x</string>
     <string name="workout_set_repetitions_weight_kg">%1$d x %2$.2f kg</string>
     <string name="workout_set_repetitions_weight_lbs">%1$d x %2$.2f lbs</string>
@@ -6922,4 +6923,5 @@ The result is the average of all the measurements.</string>
     <string name="magic_touch_head_init_title">Massage head init</string>
     <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
     <string name="magic_touch_turn_on_first">Turn the massager on first</string>
+    <string name="workout_muscles_used">Muscles used</string>
 </resources>

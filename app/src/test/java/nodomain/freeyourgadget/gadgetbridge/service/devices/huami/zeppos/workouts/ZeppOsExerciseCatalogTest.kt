@@ -47,4 +47,26 @@ class ZeppOsExerciseCatalogTest : TestBase() {
         val exercises = ZeppOsExerciseCatalog.INSTANCE.exercises().map { it as ZeppOsExercise }
         assertEquals(exercises.size, exercises.map { it.actionType }.toSet().size)
     }
+
+    /**
+     * Action types observed on an Amazfit Active 2 (firmware 7.26.0.3), by selecting the exercise
+     * in the vendor app and reading the raw STRENGTH_SET payload the watch sent.
+     */
+    @Test
+    fun testObservedActionTypes() {
+        val catalog = ZeppOsExerciseCatalog.INSTANCE
+        val expected = mapOf(
+            7 to "Sit Up Holds",
+            9 to "Dumbbell Flys",
+            62 to "Push-up",
+            99 to "Barbell Snatch",
+            114 to "Butterfly Machine Reverse Flys",
+            1046 to "Basic Russian Twist",
+            1062 to "Ab Wheel Baby Pose",
+            1410 to "Alligator Crawl",
+        )
+        expected.forEach { (actionType, name) ->
+            assertEquals("actionType $actionType", name, catalog.exerciseForActionType(actionType)?.name)
+        }
+    }
 }

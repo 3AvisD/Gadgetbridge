@@ -31,8 +31,14 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import nodomain.freeyourgadget.gadgetbridge.GBException;
 import nodomain.freeyourgadget.gadgetbridge.R;
@@ -45,10 +51,14 @@ import nodomain.freeyourgadget.gadgetbridge.proto.HuamiProtos;
 import nodomain.freeyourgadget.gadgetbridge.entities.BaseActivitySummary;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.model.ActivityKind;
+import nodomain.freeyourgadget.gadgetbridge.model.workouts.exercises.WorkoutExerciseFilter;
+import nodomain.freeyourgadget.gadgetbridge.model.workouts.exercises.WorkoutExerciseFilterValue;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.AbstractHuamiActivityDetailsParser;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsActivityDetailsParser;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsActivityTrack;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsActivityType;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.workouts.ZeppOsExercise;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.workouts.ZeppOsExerciseCatalog;
 
 public class ZeppOsActivitySummaryParser extends HuamiActivitySummaryParser {
     private static final Logger LOG = LoggerFactory.getLogger(ZeppOsActivitySummaryParser.class);
@@ -270,9 +280,13 @@ public class ZeppOsActivitySummaryParser extends HuamiActivitySummaryParser {
         if (!strengthSets.isEmpty()) {
             final ActivitySummaryTableBuilder tableBuilder = new ActivitySummaryTableBuilder(SETS, "sets_header", Arrays.asList(
                     "set",
+                    "workout_exercise",
                     "workout_set_reps",
                     "menuitem_weight"
             ));
+
+            final Map<String, String> muscleNames = muscleNames();
+            final Set<String> musclesUsed = new LinkedHashSet<>();
 
             int i = 1;
             for (final ZeppOsActivityTrack.StrengthSet strengthSet : strengthSets) {
@@ -280,15 +294,27 @@ public class ZeppOsActivitySummaryParser extends HuamiActivitySummaryParser {
                         "set_" + i,
                         Arrays.asList(
                                 new ActivitySummaryValue(i, UNIT_NONE),
+                                new ActivitySummaryValue(exerciseLabel(strengthSet.actionType(), muscleNames)),
                                 new ActivitySummaryValue(String.valueOf(strengthSet.reps())),
                                 new ActivitySummaryValue(strengthSet.weightKg() >= 0 ? strengthSet.weightKg() : null, UNIT_KG)
                         )
                 );
 
+                final ZeppOsExercise exercise = ZeppOsExerciseCatalog.INSTANCE.exerciseForActionType(strengthSet.actionType());
+                if (exercise != null) {
+                    final Set<String> muscles = exercise.getFilters().get("muscle");
+                    if (muscles != null) {
+                        musclesUsed.addAll(muscles);
+                    }
+                }
+
                 i++;
             }
 
             tableBuilder.addToSummaryData(summaryData);
+            if (!musclesUsed.isEmpty()) {
+                summaryData.add("internal_muscle_groups", String.join(",", musclesUsed));
+            }
         }
 
         final List<ZeppOsActivityTrack.Lap> laps = zeppOsActivityTrack.getLaps();
@@ -340,6 +366,39 @@ public class ZeppOsActivitySummaryParser extends HuamiActivitySummaryParser {
 
             tableBuilder.addToSummaryData(summaryData);
         }
+    }
+
+    private static Map<String, String> muscleNames() {
+        for (final WorkoutExerciseFilter filter : ZeppOsExerciseCatalog.INSTANCE.filters(null)) {
+            if ("muscle".equals(filter.getId())) {
+                final Map<String, String> names = new HashMap<>();
+                for (final WorkoutExerciseFilterValue value : filter.getValues()) {
+                    names.put(value.getId(), value.getName());
+                }
+                return names;
+            }
+        }
+        return Collections.emptyMap();
+    }
+
+    private static String exerciseLabel(final int actionType, final Map<String, String> muscleNames) {
+        if (actionType == 0) {
+            return "-";
+        }
+
+        final ZeppOsExercise exercise = ZeppOsExerciseCatalog.INSTANCE.exerciseForActionType(actionType);
+        if (exercise == null) {
+            return "-";
+        }
+
+        final Set<String> muscles = exercise.getFilters().get("muscle");
+        if (muscles == null || muscles.isEmpty()) {
+            return exercise.getName();
+        }
+
+        return exercise.getName() + " (" + muscles.stream()
+                .map(id -> muscleNames.getOrDefault(id, id))
+                .collect(Collectors.joining(", ")) + ")";
     }
 
     private String getSwimStyle(final int styleCode) {

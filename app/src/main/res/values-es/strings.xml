@@ -4609,4 +4609,5 @@
     <string name="duration_short_six_months">6m</string>
     <string name="duration_short_three_months">3m</string>
     <string name="duration_short_year">1a</string>
+    <string name="workout_muscles_used">Músculos trabajados</string>
 </resources>
