@@ -333,7 +333,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         }
         try {
             final JSONObject json = new JSONObject(new String(payload, StandardCharsets.UTF_8));
-            LOG.info("Side-service notify app={} method={} params={}",
+            LOG.debug("Side-service notify app={} method={} params={}",
                     frame.appId, json.optString("method"), json.optJSONObject("params"));
         } catch (final JSONException e) {
             LOG.info("Side-service notify from app {} (non-JSON payload)", frame.appId);
@@ -633,7 +633,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         try {
             return casaPanelInner(method, params, appId);
         } catch (final CpException e) {
-            LOG.info("Casa Panel {} failed: {} ({})", method, e.getMessage(), e.code);
+            LOG.info("Casa Panel {} failed: {}", method, e.code);
             return cpFail(e.code, e.getMessage());
         } catch (final Exception e) {
             LOG.error("Unexpected Casa Panel error for {}", method, e);
