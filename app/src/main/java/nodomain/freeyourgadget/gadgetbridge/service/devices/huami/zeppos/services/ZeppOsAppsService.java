@@ -623,10 +623,10 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
     // =====================================================================================
     // Casa Panel (appId 1026001): GET_STATE / SET_POWER / SET_BRIGHTNESS
-    // Native reimplementation of the official app-side (see app-side/index.js of
-    // /home/asfiel/casa-panel). Settings are read from the side-service prefs with
-    // the same keys used by the watch app: cp_mode, cp_ha_url, cp_ha_token,
-    // cp_lights, cp_sensors, cp_bright_step.
+    // Native reimplementation of the companion watch app's side-service contract
+    // (by the same author as this adapter). Settings are read from the
+    // side-service prefs with the same keys used by the watch app: cp_mode,
+    // cp_ha_url, cp_ha_token, cp_lights, cp_sensors, cp_bright_step.
     // =====================================================================================
 
     private JSONObject casaPanel(final String method, final JSONObject params, final int appId) {
@@ -1221,8 +1221,8 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     }
 
     // =====================================================================================
-    // PicAlbum (appId 1110377) — contract extracted from its official app-side.js
-    // (see /home/asfiel/zepp_apps/picalbum_app_side/app-side.js):
+    // PicAlbum (appId 1110377) — a third-party photo app whose watch app talks to
+    // its documented side-service contract, observed over BLE:
     //
     //   img.cover {coverUrl}:
     //     res(null, {status:"success", data:""})   immediately
