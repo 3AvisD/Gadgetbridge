@@ -17,6 +17,8 @@
 package nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services;
 
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 
 import org.json.JSONArray;
@@ -49,6 +51,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.net.URLEncoder;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.IntentApiReceiver;
@@ -57,8 +60,10 @@ import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceApp;
 import nodomain.freeyourgadget.gadgetbridge.internet.InternetFirewall;
 import nodomain.freeyourgadget.gadgetbridge.internet.InternetRequestType;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.AbstractZeppOsService;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsBitmapFormat;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsTransactionBuilder;
+import nodomain.freeyourgadget.gadgetbridge.util.BitmapUtil;
 import nodomain.freeyourgadget.gadgetbridge.util.StringUtils;
 import nodomain.freeyourgadget.gadgetbridge.util.internethelper.InternetHelperHttpClient;
 import nodomain.freeyourgadget.gadgetbridge.util.internethelper.InternetHelperHttpResponse;
@@ -86,9 +91,10 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private static final String DEFAULT_FETCH_POST_URL = "https://httpbin.org/post";
     private static final String DEFAULT_DOWNLOAD_URL = "https://httpbin.org/image/png";
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
+    private static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
     private static final int MAX_REQUEST_BYTES = 512 * 1024;
     private static final int MAX_PENDING_MESSAGES = 32;
-    private static final int BODY_PREVIEW_CHARS = 120;
+    private static final int BODY_PREVIEW_CHARS = 512;
     private static final long DEFAULT_TIMEOUT_MS = 15_000L;
     private static final long MAX_TIMEOUT_MS = 60_000L;
 
@@ -96,6 +102,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     // (spec §8.2): {"jsonrpc":"hmrpcv1","result":{"result":{...}}}
     private static final int GB_TEST_LAB_APP_ID = 3266002;
     private static final int CASA_PANEL_APP_ID = 1026001;
+    private static final int PIC_ALBUM_APP_ID = 1110377;
+    // Apps whose official app-side responds with res(null, {result: {...}}) — the
+    // host must double-wrap: {"jsonrpc":"hmrpcv1","result":{"result":{...}}}
     private static final Set<Integer> WRAPPED_RESULT_APPS = new HashSet<>(Arrays.asList(
             GB_TEST_LAB_APP_ID, CASA_PANEL_APP_ID));
 
@@ -108,7 +117,22 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             {"binary_sensor.puerta", "Puerta", "off", "", "door"},
     };
 
+    // PicAlbum (appId 1110377): see the picAlbum* methods for its contract.
+    // Max dimension (watch screen) when converting images for watch apps
+    private static final int SIDE_IMAGE_MAX_DIMENSION = 480;
+
+    private final java.util.concurrent.atomic.AtomicInteger sideServiceTraceId = new java.util.concurrent.atomic.AtomicInteger(1);
+
+    // Last file received from each watch app (TransferFile inbox), for file.in.status
+    private final ConcurrentHashMap<Integer, JSONObject> lastWatchAppFiles = new ConcurrentHashMap<>();
+
+    // seqId convention per app: 0 for standard ZML 3.0 apps (first chunk 0), 1 for
+    // apps built with older/custom ZML variants (e.g. PicAlbum), whose session
+    // reassembly expects chunks 1..count. Detected from the app's own requests.
+    private final ConcurrentHashMap<Integer, Integer> seqIdBaseByApp = new ConcurrentHashMap<>();
+
     private final List<GBDeviceApp> apps = new ArrayList<>();
+    private final ZeppOsFileTransferService fileTransferService;
     private final ConcurrentHashMap<Integer, Integer> watchPorts = new ConcurrentHashMap<>();
     // Reassembly buffers for multi-chunk messages: appId -> (traceId, payloadType) -> assembler
     private final ConcurrentHashMap<Integer, ConcurrentHashMap<Long, ZeppOsChunkAssembler>> requestAssemblers = new ConcurrentHashMap<>();
@@ -119,8 +143,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         return thread;
     });
 
-    public ZeppOsAppsService(final ZeppOsSupport support) {
+    public ZeppOsAppsService(final ZeppOsSupport support, final ZeppOsFileTransferService fileTransferService) {
         super(support, false);
+        this.fileTransferService = fileTransferService;
     }
 
     @Override
@@ -223,8 +248,21 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             requestAssemblers.clear();
         }
         final long messageKey = ((long) data.traceId << 8) | data.payloadType;
-        final ZeppOsChunkAssembler assembler = requestAssemblers
-                .computeIfAbsent(frame.appId, k -> new ConcurrentHashMap<>())
+        final ConcurrentHashMap<Long, ZeppOsChunkAssembler> byTrace =
+                requestAssemblers.computeIfAbsent(frame.appId, k -> new ConcurrentHashMap<>());
+
+        // Detect the app's seqId convention (0-based standard ZML vs 1-based
+        // custom/older ZML like PicAlbum), from its own request chunks
+        if (data.seqId == 0) {
+            seqIdBaseByApp.put(frame.appId, 0);
+        } else if (data.seqId == 1
+                && data.opCode == ZeppOsJsMessage.OP_CODE_FINISHED
+                && data.totalLength == data.payloadLength) {
+            // single-chunk message with seqId 1 => 1-based sender
+            seqIdBaseByApp.put(frame.appId, 1);
+        }
+
+        final ZeppOsChunkAssembler assembler = byTrace
                 .computeIfAbsent(messageKey, k -> new ZeppOsChunkAssembler(MAX_REQUEST_BYTES));
 
         final byte[] payload = assembler.add(data.seqId, data.payload, data.totalLength, data.opCode);
@@ -341,6 +379,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                                            final int appId) throws SideServiceException, JSONException {
         final JSONObject safeParams = params == null ? new JSONObject() : params;
         final long started = System.currentTimeMillis();
+        LOG.debug("Side-service request app={} method={} params={}", appId, method, safeParams);
 
         switch (method) {
             case "ping": {
@@ -376,21 +415,45 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 // Casa Panel methods (appId 1026001), implemented natively against Home Assistant
                 return casaPanel(method, safeParams, appId);
             }
-            case "file.out":
-            case "file.in.status": {
-                return new JSONObject()
-                        .put("ok", false)
-                        .put("code", "NOT_SUPPORTED")
-                        .put("message", "TransferFile is not implemented yet");
+            case "img.cover": {
+                // PicAlbum (appId 1110377), per its official app-side.js:
+                // respond {status:"success",data:""} immediately, download the cover
+                // to <timestamp>.png, then call the watch with {result:{filePath}}.
+                return picAlbumCover(safeParams, appId);
             }
-            case "image.convert":
-            case "image.pipeline": {
+            case "img.trans": {
+                // PicAlbum: convert the file in place, respond success, then
+                // transfer it to the watch with {type:"jpg", name:filePath}.
+                return picAlbumTrans(safeParams, appId);
+            }
+            case "http.request": {
+                // PicAlbum's app-side proxies generic fetch calls, returning the full body
+                return picAlbumHttpRequest(safeParams, appId, started);
+            }
+            case "file.out": {
+                // Official app-side equivalent: generate deterministic bytes and
+                // enqueue them to the watch via the file transfer service (0x000D)
+                return fileOut(safeParams, appId);
+            }
+            case "file.in.status": {
+                final JSONObject last = lastWatchAppFiles.get(appId);
                 return new JSONObject()
-                        .put("ok", false)
-                        .put("code", "NOT_SUPPORTED")
-                        .put("message", "Image conversion is not available in Gadgetbridge");
+                        .put("ok", true)
+                        .put("last", last == null ? JSONObject.NULL : last);
+            }
+            case "image.convert": {
+                return imageConvert(safeParams, appId);
+            }
+            case "image.pipeline": {
+                return imagePipeline(safeParams, appId, started);
             }
             default:
+                if (appId == PIC_ALBUM_APP_ID) {
+                    // PicAlbum's app-side responds with a plain error status for unknown actions
+                    return new JSONObject()
+                            .put("status", "error")
+                            .put("message", "unknown action");
+                }
                 if (WRAPPED_RESULT_APPS.contains(appId)) {
                     // Mimic the official app-side of these apps: unknown methods are
                     // reported inside result (ok:false), not as a jsonrpc error.
@@ -457,8 +520,10 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private JSONObject fetch(final JSONObject params, final int appId, final long started)
             throws SideServiceException, JSONException {
         final String method = params.optString("method", "GET").toUpperCase(Locale.US);
+        // Keep in sync with the official app-side: testUrl for GET, testPostUrl for POST
         final String defaultUrl = "POST".equals(method) ? DEFAULT_FETCH_POST_URL : DEFAULT_FETCH_URL;
-        final String url = params.optString("url", setting(appId, "test.url", defaultUrl));
+        final String url = params.optString("url",
+                setting(appId, "POST".equals(method) ? "test.postUrl" : "test.url", defaultUrl));
         final int timeoutMs = clampTimeout(params.optInt("timeout", (int) DEFAULT_TIMEOUT_MS));
 
         checkUrlAllowed(url);
@@ -477,13 +542,16 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         )) {
             final byte[] bytes = readLimited(response.getBody(), MAX_RESPONSE_BYTES);
             final String text = new String(bytes, StandardCharsets.UTF_8);
+            final String preview = text.substring(0, Math.min(BODY_PREVIEW_CHARS, text.length()));
+            LOG.debug("fetch {} {} status={} bytes={} preview={}",
+                    method, url, response.getStatus(), bytes.length, preview);
             return new JSONObject()
                     .put("ok", true)
                     .put("status", response.getStatus())
                     .put("statusText", "")
                     .put("headers", new JSONObject(response.getHeaders()))
                     .put("bodyLength", bytes.length)
-                    .put("bodyPreview", text.substring(0, Math.min(BODY_PREVIEW_CHARS, text.length())))
+                    .put("bodyPreview", preview)
                     .put("ms", System.currentTimeMillis() - started);
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -801,7 +869,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private static String cpTemplate(final List<String> lights, final List<String> sensors) {
         final String lightList = new JSONArray(lights).toString();
         final String sensorList = new JSONArray(sensors).toString();
-        // Keep in sync with the template in casa-panel/app-side/homeAssistant.js
+        // Jinja template for the Home Assistant /api/template endpoint, kept in sync
+        // with the Casa Panel companion watch app (by the same author as this
+        // adapter), so that both hosts return the same light/sensor layout.
         return "{%- set L = " + lightList + " -%}{%- set S = " + sensorList + " -%}" +
                 "{\"lights\":[" +
                 "{% for e in L %}" +
@@ -951,6 +1021,471 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         }
     }
 
+    // =====================================================================================
+    // File transfer (0x000D) + image conversion
+    // =====================================================================================
+
+    /**
+     * Equivalent of the official app-side file.out: generates deterministic bytes
+     * (byte[i] = i % 256) and enqueues them to the watch app's TransferFile inbox
+     * via the jsapp file transfer service.
+     */
+    private JSONObject fileOut(final JSONObject params, final int appId)
+            throws SideServiceException, JSONException {
+        final int size = Math.max(1, params.optInt("size", 1024));
+        final String name = params.optString("name", "test.bin");
+        final String filePath = "data://download/" + name;
+
+        final byte[] bytes = new byte[size];
+        for (int i = 0; i < size; i++) {
+            bytes[i] = (byte) (i % 256);
+        }
+        final String sha256 = toHex(sha256().digest(bytes));
+        saveSideFile(appId, filePath, bytes);
+
+        final JSONObject transferParams = new JSONObject()
+                .put("test", "file.out")
+                .put("name", name)
+                .put("size", size)
+                .put("sha256", sha256);
+        if (!sendToWatchApp(appId, name, bytes, transferParams)) {
+            throw new SideServiceException("TRANSFER_UNAVAILABLE",
+                    "No se pudo encolar el archivo al reloj");
+        }
+
+        return new JSONObject()
+                .put("ok", true)
+                .put("path", filePath)
+                .put("name", name)
+                .put("size", size)
+                .put("sha256", sha256)
+                .put("source", "generated");
+    }
+
+    /**
+     * Equivalent of the official image.convert: converts a png from the side
+     * storage into the native watch bitmap format (TGA).
+     */
+    private JSONObject imageConvert(final JSONObject params, final int appId)
+            throws SideServiceException, JSONException {
+        final String filePath = params.optString("filePath", "data://download/test.png");
+        String targetFilePath = params.optString("targetFilePath", "");
+        if (targetFilePath.isEmpty()) {
+            targetFilePath = filePath + "_converted";
+        }
+
+        final byte[] converted = convertSideImage(appId, filePath, targetFilePath);
+        return new JSONObject()
+                .put("ok", true)
+                .put("filePath", filePath)
+                .put("targetFilePath", targetFilePath)
+                .put("size", converted.length)
+                .put("format", "watch-native");
+    }
+
+    /**
+     * Equivalent of the official image.pipeline: download + convert + enqueue
+     * the converted image to the watch app.
+     */
+    private JSONObject imagePipeline(final JSONObject params, final int appId, final long started)
+            throws SideServiceException, JSONException {
+        final String url = params.optString("url",
+                setting(appId, "test.imageUrl", DEFAULT_DOWNLOAD_URL));
+        final String sourcePath = "data://download/test.png";
+        final String convertedPath = "data://download/test_converted.png";
+        final int timeoutMs = clampTimeout(params.optInt("timeout", 40_000));
+
+        checkUrlAllowed(url);
+        final byte[] png = downloadBytes(url, timeoutMs);
+        saveSideFile(appId, sourcePath, png);
+
+        final byte[] converted = convertSideImage(appId, sourcePath, convertedPath);
+
+        final JSONObject transferParams = new JSONObject()
+                .put("test", "image.pipeline")
+                .put("name", "test.png")
+                .put("size", converted.length)
+                .put("sha256", JSONObject.NULL)
+                .put("type", "image");
+        if (!sendToWatchApp(appId, "test.png", converted, transferParams)) {
+            throw new SideServiceException("TRANSFER_UNAVAILABLE",
+                    "No se pudo encolar la imagen al reloj");
+        }
+
+        return new JSONObject()
+                .put("ok", true)
+                .put("filePath", sourcePath)
+                .put("targetFilePath", convertedPath)
+                .put("size", converted.length)
+                .put("sha256", JSONObject.NULL)
+                .put("ms", System.currentTimeMillis() - started);
+    }
+
+    /**
+     * @return the converted bytes, also stored in the side storage under targetFilePath.
+     */
+    private byte[] convertSideImage(final int appId, final String filePath, final String targetFilePath)
+            throws SideServiceException {
+        final File source = sideFile(appId, filePath);
+        if (!source.exists()) {
+            throw new SideServiceException("FILE_NOT_FOUND", "File not found: " + filePath);
+        }
+        Bitmap bmp = BitmapUtil.decodeFileUpright(source.getAbsolutePath());
+        if (bmp == null) {
+            throw new SideServiceException("INVALID_IMAGE", "Failed to decode " + filePath);
+        }
+        // Scale to the watch screen size, or the converted file may be huge for
+        // camera photos (and overflow the file transfer).
+        bmp = BitmapUtil.scaleWithMax(bmp, SIDE_IMAGE_MAX_DIMENSION, SIDE_IMAGE_MAX_DIMENSION);
+        // Active 2 (Zeus): GCNanoLite TGA RGB565
+        final byte[] tga = ZeppOsBitmapFormat.TGA_RGB565_GCNANOLITE.encode(bmp, bmp.getWidth(), bmp.getHeight());
+        if (tga == null || tga.length == 0) {
+            throw new SideServiceException("CONVERT_FAILED", "Failed to encode " + filePath);
+        }
+        saveSideFile(appId, targetFilePath, tga);
+        return tga;
+    }
+
+    /**
+     * Sends a file to a watch app's TransferFile inbox, via the jsapp file transfer
+     * service. The watch routes the file to the app by the appId in the url query,
+     * and delivers the params with the file notification.
+     *
+     * @return true if the transfer was successfully enqueued.
+     */
+    private boolean sendToWatchApp(final int appId, final String filename, final byte[] bytes,
+                                   final JSONObject params) {
+        if (fileTransferService == null) {
+            LOG.warn("File transfer service not available");
+            return false;
+        }
+        final String url = String.format(
+                Locale.US,
+                "jsapp://file_transfer?appId=%d&params=%s",
+                appId,
+                URLEncoder.encode(params.toString(), StandardCharsets.UTF_8)
+        );
+        try {
+            fileTransferService.sendFile(url, filename, bytes, false, new ZeppOsFileTransferService.UploadCallback() {
+                @Override
+                public void onFileUploadFinish(final boolean success) {
+                    LOG.info("Watch app file transfer {} finished: {}", filename, success);
+                }
+
+                @Override
+                public void onFileUploadProgress(final int progress) {
+                    LOG.debug("Watch app file transfer {} progress: {}%", filename, progress);
+                }
+            });
+            LOG.info("Enqueued file {} ({} bytes) to watch app {}", filename, bytes.length, appId);
+            return true;
+        } catch (final Exception e) {
+            LOG.warn("Failed to enqueue file {} to watch app {}: {}", filename, appId, e.getMessage());
+            return false;
+        }
+    }
+
+    private File sideFile(final int appId, final String dataPath) {
+        final String name = sanitizeFileName(dataPath);
+        final File directory = new File(getContext().getCacheDir(), "zepp_side/" + appId);
+        return new File(directory, name);
+    }
+
+    private void saveSideFile(final int appId, final String dataPath, final byte[] bytes)
+            throws SideServiceException {
+        final File target = sideFile(appId, dataPath);
+        if (!target.getParentFile().exists() && !target.getParentFile().mkdirs()) {
+            throw new SideServiceException("IO_ERROR", "Failed to create " + target.getParentFile());
+        }
+        try (FileOutputStream output = new FileOutputStream(target)) {
+            output.write(bytes);
+        } catch (final IOException e) {
+            throw new SideServiceException("IO_ERROR", "Failed to write " + target);
+        }
+    }
+
+    private byte[] readSideFile(final int appId, final String dataPath) {
+        final File source = sideFile(appId, dataPath);
+        if (!source.exists()) {
+            return null;
+        }
+        try (InputStream input = getContext().getContentResolver().openInputStream(Uri.fromFile(source))) {
+            if (input == null) {
+                return null;
+            }
+            return readLimited(input, MAX_RESPONSE_BYTES);
+        } catch (final IOException | SideServiceException e) {
+            LOG.warn("Failed to read side file {}: {}", source, e.getMessage());
+            return null;
+        }
+    }
+
+    // =====================================================================================
+    // PicAlbum (appId 1110377) — contract extracted from its official app-side.js
+    // (see /home/asfiel/zepp_apps/picalbum_app_side/app-side.js):
+    //
+    //   img.cover {coverUrl}:
+    //     res(null, {status:"success", data:""})   immediately
+    //     download -> <timestamp>.png in side storage
+    //     on success: call({result:{filePath}})    (payloadType=3, side -> watch)
+    //     on failure: call({result:{message:"download fail"}})
+    //
+    //   img.trans {filePath}:
+    //     image.convert({filePath, targetFilePath:filePath})  (in place)
+    //     res(null, {status:"success", data:""})
+    //     transferFile(filePath, {type:"jpg", name:filePath})
+    //
+    //   http.request {url, method, headers, body}:
+    //     fetch(params) -> res(null, {status, statusText, headers, body})
+    // =====================================================================================
+
+    private JSONObject picAlbumCover(final JSONObject params, final int appId)
+            throws JSONException {
+        final String coverUrl = params.optString("coverUrl",
+                "http://127.0.0.1:9999/current.jpg");
+        final String filePath = System.currentTimeMillis() + ".png";
+
+        // Download asynchronously, then call the watch with the result
+        try {
+            sideServiceExecutor.execute(() -> {
+                JSONObject call;
+                try {
+                    checkUrlAllowed(coverUrl);
+                    final byte[] image = downloadBytes(coverUrl, 60_000);
+                    saveSideFile(appId, filePath, image);
+                    LOG.info("PicAlbum cover downloaded {} bytes to {}", image.length, filePath);
+                    call = new JSONObject()
+                            .put("jsonrpc", "hmrpcv1")
+                            .put("result", new JSONObject().put("filePath", filePath));
+                } catch (final Exception e) {
+                    LOG.warn("PicAlbum cover download failed: {}", e.getMessage());
+                    try {
+                        call = new JSONObject()
+                                .put("jsonrpc", "hmrpcv1")
+                                .put("result", new JSONObject().put("message", "download fail"));
+                    } catch (final JSONException ignored) {
+                        call = new JSONObject();
+                    }
+                }
+                sendSideServiceCall(appId, call);
+            });
+        } catch (final RejectedExecutionException e) {
+            LOG.warn("Side-service executor is shut down, PicAlbum cover not downloaded");
+        }
+
+        return new JSONObject()
+                .put("status", "success")
+                .put("data", "");
+    }
+
+    private JSONObject picAlbumTrans(final JSONObject params, final int appId)
+            throws JSONException, SideServiceException {
+        final String filePath = params.optString("filePath", "");
+        if (filePath.isEmpty()) {
+            throw new SideServiceException("INVALID_PARAMS", "filePath is required");
+        }
+
+        // Convert in place, like the official app-side (targetFilePath = filePath)
+        final byte[] converted = convertSideImage(appId, filePath, filePath);
+
+        // Transfer the converted file after the response is sent
+        final String transferredFilePath = filePath;
+        try {
+            sideServiceExecutor.execute(() -> {
+                try {
+                    final JSONObject transferParams = new JSONObject()
+                            .put("type", "jpg")
+                            .put("name", transferredFilePath);
+                    sendToWatchApp(appId, sanitizeFileName(transferredFilePath), converted, transferParams);
+                } catch (final JSONException e) {
+                    LOG.warn("Failed to build PicAlbum transfer params: {}", e.getMessage());
+                }
+            });
+        } catch (final RejectedExecutionException e) {
+            LOG.warn("Side-service executor is shut down, PicAlbum trans not transferred");
+        }
+
+        return new JSONObject()
+                .put("status", "success")
+                .put("data", "");
+    }
+
+    private JSONObject picAlbumHttpRequest(final JSONObject params, final int appId, final long started)
+            throws SideServiceException, JSONException {
+        // Same as fetch(), but the PicAlbum app-side returns the full body
+        final String method = params.optString("method", "GET").toUpperCase(Locale.US);
+        final String url = params.optString("url", "");
+        if (url.isEmpty()) {
+            throw new SideServiceException("INVALID_PARAMS", "url is required");
+        }
+        checkUrlAllowed(url);
+
+        final Map<String, String> headers = jsonToMap(params.optJSONObject("headers"));
+        final byte[] body = requestBody(params, "GET".equals(method) ? null : method);
+
+        try (InternetHelperHttpResponse response = InternetHelperHttpClient.request(
+                url,
+                HttpRequest.Method.valueOf(method),
+                headers,
+                body,
+                false,
+                null,
+                clampTimeout(params.optInt("timeout", (int) DEFAULT_TIMEOUT_MS))
+        )) {
+            final byte[] bytes = readLimited(response.getBody(), MAX_RESPONSE_BYTES);
+            return new JSONObject()
+                    .put("status", response.getStatus())
+                    .put("statusText", "")
+                    .put("headers", new JSONObject(response.getHeaders()))
+                    .put("body", new String(bytes, StandardCharsets.UTF_8))
+                    .put("ms", System.currentTimeMillis() - started);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SideServiceException("INTERRUPTED", "Request was interrupted");
+        } catch (final IOException e) {
+            throw new SideServiceException("NETWORK_ERROR", e.getMessage() == null ? e.toString() : e.getMessage());
+        }
+    }
+
+    /**
+     * Called by ZeppOsSupport when a file transfer from a watch app's TransferFile
+     * outbox (jsapp:// url) finishes. Mimics the official app-side behavior:
+     * saves the file in the side storage and notifies the watch app with a
+     * "log" call, so that it can correlate the transfer (e.g. the GB Test Lab
+     * 'file.in' test).
+     */
+    public void onWatchAppFileReceived(final String url, final String filename, final byte[] data) {
+        LOG.info("Watch app file received: url={} filename={} length={}", url, filename, data.length);
+        final int appId;
+        JSONObject transferParams = new JSONObject();
+        try {
+            final Uri uri = Uri.parse(url);
+            final String appIdStr = uri.getQueryParameter("appId");
+            if (appIdStr == null) {
+                LOG.warn("No appId in jsapp url: {}", url);
+                return;
+            }
+            appId = Integer.parseInt(appIdStr);
+            final String paramsStr = uri.getQueryParameter("params");
+            if (paramsStr != null) {
+                transferParams = new JSONObject(paramsStr);
+            }
+        } catch (final Exception e) {
+            LOG.warn("Failed to parse jsapp url {}: {}", url, e.getMessage());
+            return;
+        }
+
+        // Keep the file in the side storage
+        try {
+            saveSideFile(appId, "data://in/" + filename, data);
+        } catch (final Exception e) {
+            LOG.warn("Failed to save incoming watch app file {}: {}", filename, e.getMessage());
+        }
+
+        // Remember it for file.in.status, like the official app-side (_lastIn)
+        try {
+            final JSONObject last = new JSONObject()
+                    .put("fileName", filename)
+                    .put("filePath", "data://in/" + filename)
+                    .put("size", data.length)
+                    .put("params", transferParams)
+                    .put("sha256", transferParams.has("sha256") ? transferParams.optString("sha256") : JSONObject.NULL)
+                    .put("readyState", "transferred")
+                    .put("ts", System.currentTimeMillis());
+            lastWatchAppFiles.put(appId, last);
+        } catch (final JSONException ignored) {
+        }
+
+        // Notify the watch app, like the official app-side sideLog():
+        // call({method:'log', params:{v:1, test, ok, src:'side', bytes, sha256, name}})
+        try {
+            final JSONObject params = new JSONObject()
+                    .put("v", 1)
+                    .put("test", transferParams.optString("test", "file.in"))
+                    .put("ok", true)
+                    .put("src", "side")
+                    .put("ms", 0)
+                    .put("bytes", data.length)
+                    .put("name", filename);
+            if (transferParams.has("sha256")) {
+                params.put("sha256", transferParams.optString("sha256"));
+            }
+            final JSONObject payload = new JSONObject()
+                    .put("jsonrpc", "hmrpcv1")
+                    .put("method", "log")
+                    .put("params", params);
+            try {
+                sideServiceExecutor.execute(() -> sendSideServiceCall(appId, payload));
+            } catch (final RejectedExecutionException e) {
+                LOG.warn("Side-service executor is shut down, file received call not sent");
+            }
+        } catch (final JSONException e) {
+            LOG.warn("Failed to build file received call: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Sends a side -> watch call / notification (payloadType=3), like the official
+     * ZML MessageBuilder.call(). The payload is the full jsonrpc object, and it
+     * is chunked like any other message.
+     */
+    private void sendSideServiceCall(final int appId, final JSONObject payload) {
+        final byte[] json = payload.toString().getBytes(StandardCharsets.UTF_8);
+        final int watchPort = watchPorts.getOrDefault(appId, 20);
+        final int seqIdBase = seqIdBaseByApp.getOrDefault(appId, 0);
+        final int traceId = sideServiceTraceId.incrementAndGet();
+        int offset = 0;
+        int seqId = 0;
+        do {
+            final int chunkLength = Math.min(ZeppOsJsMessage.ZML_CHUNK_SIZE, json.length - offset);
+            final boolean finished = offset + chunkLength >= json.length;
+            final byte[] inner = ZeppOsJsMessage.encodeData(
+                    traceId,
+                    traceId,
+                    seqIdBase + seqId,
+                    ZeppOsJsMessage.PAYLOAD_TYPE_CALL,
+                    finished ? ZeppOsJsMessage.OP_CODE_FINISHED : ZeppOsJsMessage.OP_CODE_CONTINUED,
+                    ZeppOsJsMessage.CONTENT_TYPE_JSON,
+                    0,
+                    Arrays.copyOfRange(json, offset, offset + chunkLength),
+                    json.length
+            );
+            final byte[] outer = ZeppOsJsMessage.encodeMessage(appId, watchPort, inner);
+            if (outer == null) {
+                LOG.warn("Failed to encode side-service call for app {}", appId);
+                return;
+            }
+            write("js app call", outer);
+            offset += chunkLength;
+            seqId++;
+        } while (offset < json.length);
+        LOG.info("Side-service call app={} bytes={} chunks={}", appId, json.length, seqId);
+    }
+
+    private byte[] downloadBytes(final String url, final int timeoutMs)
+            throws SideServiceException {
+        try (InternetHelperHttpResponse response = InternetHelperHttpClient.request(
+                url,
+                HttpRequest.Method.GET,
+                new HashMap<>(),
+                null,
+                false,
+                null,
+                timeoutMs
+        )) {
+            if (response.getStatus() < 200 || response.getStatus() >= 300) {
+                throw new SideServiceException("HTTP_" + response.getStatus(),
+                        "Download failed with HTTP " + response.getStatus());
+            }
+            return readLimited(response.getBody(), MAX_RESPONSE_BYTES);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SideServiceException("INTERRUPTED", "Download was interrupted");
+        } catch (final IOException e) {
+            throw new SideServiceException("NETWORK_ERROR", e.getMessage() == null ? e.toString() : e.getMessage());
+        }
+    }
+
     private void checkUrlAllowed(final String url) throws SideServiceException {
         final GBDevice device = getSupport().getDevice();
         if (device == null) {
@@ -1069,6 +1604,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                                          final JSONObject response) {
         final byte[] json = response.toString().getBytes(StandardCharsets.UTF_8);
         final int watchPort = watchPorts.getOrDefault(frame.appId, frame.port1);
+        final int seqIdBase = seqIdBaseByApp.getOrDefault(frame.appId, 0);
         // Spec §7.3: outgoing payloads larger than the ZML chunk size are split
         // into several type=4 messages with increasing seqId.
         int offset = 0;
@@ -1079,7 +1615,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             final byte[] inner = ZeppOsJsMessage.encodeData(
                     request.traceId,
                     request.spanId,
-                    seqId,
+                    seqIdBase + seqId,
                     ZeppOsJsMessage.PAYLOAD_TYPE_RESPONSE,
                     finished ? ZeppOsJsMessage.OP_CODE_FINISHED : ZeppOsJsMessage.OP_CODE_CONTINUED,
                     ZeppOsJsMessage.CONTENT_TYPE_JSON,

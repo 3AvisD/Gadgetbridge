@@ -548,6 +548,12 @@ public abstract class ZeppOsCoordinator extends HuamiCoordinator {
         connection.add(R.xml.devicesettings_expose_hr_thirdparty);
         connection.add(R.xml.devicesettings_bt_connected_advertisement);
         connection.add(R.xml.devicesettings_high_mtu);
+        if (GBApplication.hasInternetAccess()) {
+            // Watch apps may fetch data from the internet via the Internet Helper
+            connection.add(R.xml.devicesettings_device_internet_access);
+            connection.add(R.xml.devicesettings_device_internet_firewall);
+            connection.add(R.xml.devicesettings_device_internet_firewall_blacklisted_domains);
+        }
 
         //
         // Developer

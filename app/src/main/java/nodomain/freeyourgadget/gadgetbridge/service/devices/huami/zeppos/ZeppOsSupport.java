@@ -192,8 +192,8 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
     private final ZeppOsNotificationService notificationService = new ZeppOsNotificationService(this, fileTransferService);
     private final ZeppOsAssistantService alexaService = new ZeppOsAssistantService(this, ZeppOsAssistantService.ENDPOINT_ALEXA);
     private final ZeppOsAssistantService zeppFlowService = new ZeppOsAssistantService(this, ZeppOsAssistantService.ENDPOINT_ZEPP_FLOW);
-    private final ZeppOsAppsService appsService = new ZeppOsAppsService(this);
     private final ZeppOsLogsService logsService = new ZeppOsLogsService(this);
+    private final ZeppOsAppsService appsService = new ZeppOsAppsService(this, fileTransferService);
     private final ZeppOsDisplayItemsService displayItemsService = new ZeppOsDisplayItemsService(this);
     private final ZeppOsHttpService httpService = new ZeppOsHttpService(this, fileTransferService);
     private final ZeppOsRemindersService remindersService = new ZeppOsRemindersService(this);
@@ -1238,6 +1238,12 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
         if (url.startsWith("voicememo://")) {
             voiceMemosService.onFileDownloadFinish(url, filename, data);
+            return;
+        }
+
+        if (url.startsWith("jsapp://")) {
+            // File transfer from a watch app's TransferFile outbox
+            appsService.onWatchAppFileReceived(url, filename, data);
             return;
         }
 
