@@ -34,6 +34,11 @@ public final class ZeppOsJsMessage {
     public static final int PAYLOAD_TYPE_CALL = 3;
     public static final int CONTENT_TYPE_JSON = 2;
 
+    /** ZML splits the user payload into chunks of this size (inner frame). */
+    public static final int ZML_CHUNK_SIZE = 3518;
+    public static final int OP_CODE_CONTINUED = 0;
+    public static final int OP_CODE_FINISHED = 1;
+
     public static final byte CMD_JS = 0x01;
 
     private ZeppOsJsMessage() {
@@ -130,6 +135,19 @@ public final class ZeppOsJsMessage {
                                     final int payloadType, final int opCode,
                                     final int contentType, final int dataType,
                                     final byte[] payload) {
+        return encodeData(traceId, spanId, seqId, payloadType, opCode, contentType, dataType,
+                payload, payload == null ? 0 : payload.length);
+    }
+
+    /**
+     * Same as {@link #encodeData(int, int, int, int, int, int, int, byte[])}, but with an
+     * explicit totalLength, for multi-chunk messages where the total user payload is
+     * larger than this chunk.
+     */
+    public static byte[] encodeData(final int traceId, final int spanId, final int seqId,
+                                    final int payloadType, final int opCode,
+                                    final int contentType, final int dataType,
+                                    final byte[] payload, final int totalLength) {
         final byte[] data = payload == null ? new byte[0] : payload;
         final ByteBuffer buf = ByteBuffer.allocate(INNER_HEADER_LENGTH + data.length)
                 .order(ByteOrder.LITTLE_ENDIAN);
@@ -137,7 +155,7 @@ public final class ZeppOsJsMessage {
         buf.putInt(0);
         buf.putInt(spanId);
         buf.putInt(seqId);
-        buf.putInt(data.length);
+        buf.putInt(totalLength);
         buf.putInt(data.length);
         buf.put((byte) payloadType);
         buf.put((byte) opCode);

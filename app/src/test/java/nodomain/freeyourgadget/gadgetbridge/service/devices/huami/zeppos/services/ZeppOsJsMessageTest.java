@@ -127,6 +127,54 @@ public class ZeppOsJsMessageTest {
     }
 
     @Test
+    public void multiChunkEncodeDataRoundTrip() {
+        final byte[] full = new byte[7000];
+        for (int i = 0; i < full.length; i++) {
+            full[i] = (byte) (i % 251);
+        }
+
+        int offset = 0;
+        int seqId = 0;
+        final java.util.List<ZeppOsJsMessage.Data> chunks = new java.util.ArrayList<>();
+        while (offset < full.length) {
+            final int chunkLength = Math.min(ZeppOsJsMessage.ZML_CHUNK_SIZE, full.length - offset);
+            final boolean finished = offset + chunkLength >= full.length;
+            final byte[] inner = ZeppOsJsMessage.encodeData(
+                    0x0102,
+                    0x0304,
+                    seqId,
+                    ZeppOsJsMessage.PAYLOAD_TYPE_RESPONSE,
+                    finished ? ZeppOsJsMessage.OP_CODE_FINISHED : ZeppOsJsMessage.OP_CODE_CONTINUED,
+                    ZeppOsJsMessage.CONTENT_TYPE_JSON,
+                    ZeppOsJsMessage.CONTENT_TYPE_JSON,
+                    java.util.Arrays.copyOfRange(full, offset, offset + chunkLength),
+                    full.length);
+
+            final ZeppOsJsMessage.Data parsed = ZeppOsJsMessage.parseData(inner);
+            assertNotNull(parsed);
+            assertEquals(0x0102, parsed.traceId);
+            assertEquals(seqId, parsed.seqId);
+            assertEquals(full.length, parsed.totalLength);
+            assertEquals(chunkLength, parsed.payloadLength);
+            assertEquals(finished ? ZeppOsJsMessage.OP_CODE_FINISHED : ZeppOsJsMessage.OP_CODE_CONTINUED,
+                    parsed.opCode);
+            chunks.add(parsed);
+
+            offset += chunkLength;
+            seqId++;
+        }
+
+        assertEquals(2, chunks.size());
+
+        final ZeppOsChunkAssembler assembler = new ZeppOsChunkAssembler();
+        byte[] assembled = null;
+        for (final ZeppOsJsMessage.Data chunk : chunks) {
+            assembled = assembler.add(chunk.seqId, chunk.payload, chunk.totalLength, chunk.opCode);
+        }
+        assertArrayEquals(full, assembled);
+    }
+
+    @Test
     public void rejectsInvalidFrames() {
         assertNull(ZeppOsJsMessage.parse(null));
         assertNull(ZeppOsJsMessage.parse(new byte[]{ZeppOsJsMessage.CMD_JS}));

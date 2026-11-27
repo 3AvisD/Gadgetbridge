@@ -19,6 +19,7 @@ package nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.servic
 import android.content.SharedPreferences;
 import android.net.Uri;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.slf4j.Logger;
@@ -35,11 +36,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -82,12 +86,33 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private static final String DEFAULT_FETCH_POST_URL = "https://httpbin.org/post";
     private static final String DEFAULT_DOWNLOAD_URL = "https://httpbin.org/image/png";
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
+    private static final int MAX_REQUEST_BYTES = 512 * 1024;
+    private static final int MAX_PENDING_MESSAGES = 32;
     private static final int BODY_PREVIEW_CHARS = 120;
     private static final long DEFAULT_TIMEOUT_MS = 15_000L;
     private static final long MAX_TIMEOUT_MS = 60_000L;
 
+    // GB Test Lab and Casa Panel expect the official app-side double-wrapped result
+    // (spec §8.2): {"jsonrpc":"hmrpcv1","result":{"result":{...}}}
+    private static final int GB_TEST_LAB_APP_ID = 3266002;
+    private static final int CASA_PANEL_APP_ID = 1026001;
+    private static final Set<Integer> WRAPPED_RESULT_APPS = new HashSet<>(Arrays.asList(
+            GB_TEST_LAB_APP_ID, CASA_PANEL_APP_ID));
+
+    private static final int CP_MAX_ENTITIES = 4;
+    private static final long CP_TIMEOUT_MS = 12_000L;
+    private static final String[][] CP_DEMO_SENSORS = {
+            {"sensor.temperatura", "Temperatura", "22.4", "°C", "temperature"},
+            {"sensor.humedad", "Humedad", "47", "%", "humidity"},
+            {"sensor.energia", "Consumo", "312", "W", "power"},
+            {"binary_sensor.puerta", "Puerta", "off", "", "door"},
+    };
+
     private final List<GBDeviceApp> apps = new ArrayList<>();
     private final ConcurrentHashMap<Integer, Integer> watchPorts = new ConcurrentHashMap<>();
+    // Reassembly buffers for multi-chunk messages: appId -> (traceId, payloadType) -> assembler
+    private final ConcurrentHashMap<Integer, ConcurrentHashMap<Long, ZeppOsChunkAssembler>> requestAssemblers = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Integer, List<CpLight>> cpDemoLights = new ConcurrentHashMap<>();
     private final ExecutorService sideServiceExecutor = Executors.newSingleThreadExecutor(r -> {
         final Thread thread = new Thread(r, "ZeppOsSideService");
         thread.setDaemon(true);
@@ -132,6 +157,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     @Override
     public void dispose() {
         watchPorts.clear();
+        requestAssemblers.clear();
         sideServiceExecutor.shutdownNow();
     }
 
@@ -159,6 +185,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 return;
             case ZeppOsJsMessage.TYPE_CLOSE:
                 watchPorts.remove(frame.appId);
+                requestAssemblers.remove(frame.appId);
                 return;
             case ZeppOsJsMessage.TYPE_MESSAGE:
                 if (!handleSideServiceRequest(frame)) {
@@ -171,26 +198,60 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     }
 
     /**
-     * Handle the inner ZML request/response envelope used by the Side Service.
+     * Handle the inner ZML request/notify envelope used by the Side Service.
      *
-     * @return true if the frame was a valid JSON-RPC request and was handled,
-     * false if it is not a side-service request.
+     * Multi-chunk messages (spec §7.3) are reassembled by (traceId, payloadType)
+     * before being dispatched. Notify/call messages (payloadType=3) are logged
+     * and never answered.
+     *
+     * @return true if the frame was handled as a side-service message, false if
+     * it is not a side-service message at all.
      */
     private boolean handleSideServiceRequest(final ZeppOsJsMessage.Frame frame) {
         final ZeppOsJsMessage.Data data = ZeppOsJsMessage.parseData(frame.body);
         if (data == null
-                || data.payloadType != ZeppOsJsMessage.PAYLOAD_TYPE_REQUEST
-                || data.contentType != ZeppOsJsMessage.CONTENT_TYPE_JSON
-                || data.totalLength != data.payloadLength) {
+                || data.contentType != ZeppOsJsMessage.CONTENT_TYPE_JSON) {
             return false;
+        }
+        if (data.payloadType != ZeppOsJsMessage.PAYLOAD_TYPE_REQUEST
+                && data.payloadType != ZeppOsJsMessage.PAYLOAD_TYPE_CALL) {
+            return false;
+        }
+
+        if (requestAssemblers.size() > MAX_PENDING_MESSAGES) {
+            LOG.warn("Too many pending side-service messages, dropping buffers");
+            requestAssemblers.clear();
+        }
+        final long messageKey = ((long) data.traceId << 8) | data.payloadType;
+        final ZeppOsChunkAssembler assembler = requestAssemblers
+                .computeIfAbsent(frame.appId, k -> new ConcurrentHashMap<>())
+                .computeIfAbsent(messageKey, k -> new ZeppOsChunkAssembler(MAX_REQUEST_BYTES));
+
+        final byte[] payload = assembler.add(data.seqId, data.payload, data.totalLength, data.opCode);
+        if (payload == null) {
+            if (assembler.isFailed()) {
+                dropAssembler(frame.appId, messageKey);
+                LOG.warn("Dropped invalid side-service message from app {} (traceId={}, seqId={})",
+                        frame.appId, data.traceId, data.seqId);
+            } else {
+                LOG.debug("Side-service chunk app={} traceId={} seqId={}/{}",
+                        frame.appId, data.traceId, data.seqId, data.totalLength);
+            }
+            return true;
+        }
+        dropAssembler(frame.appId, messageKey);
+
+        if (data.payloadType == ZeppOsJsMessage.PAYLOAD_TYPE_CALL) {
+            handleSideServiceNotify(frame, data, payload);
+            return true;
         }
 
         final JSONObject request;
         try {
-            request = new JSONObject(new String(data.payload, StandardCharsets.UTF_8));
+            request = new JSONObject(new String(payload, StandardCharsets.UTF_8));
         } catch (final JSONException e) {
             LOG.warn("Invalid side-service JSON from app {}: {}", frame.appId, e.getMessage());
-            return false;
+            return true;
         }
 
         if (!"hmrpcv1".equals(request.optString("jsonrpc"))) {
@@ -211,13 +272,48 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         return true;
     }
 
+    private void dropAssembler(final int appId, final long messageKey) {
+        final ConcurrentHashMap<Long, ZeppOsChunkAssembler> byTrace = requestAssemblers.get(appId);
+        if (byTrace != null) {
+            byTrace.remove(messageKey);
+            if (byTrace.isEmpty()) {
+                requestAssemblers.remove(appId, byTrace);
+            }
+        }
+    }
+
+    /**
+     * Notify/call messages (payloadType=3) never get a response (spec §7.4).
+     * The official app-side uses them e.g. for the "log" method.
+     */
+    private void handleSideServiceNotify(final ZeppOsJsMessage.Frame frame,
+                                         final ZeppOsJsMessage.Data data,
+                                         final byte[] payload) {
+        if (payload.length == 0) {
+            LOG.info("Side-service notify from app {} (empty)", frame.appId);
+            return;
+        }
+        try {
+            final JSONObject json = new JSONObject(new String(payload, StandardCharsets.UTF_8));
+            LOG.info("Side-service notify app={} method={} params={}",
+                    frame.appId, json.optString("method"), json.optJSONObject("params"));
+        } catch (final JSONException e) {
+            LOG.info("Side-service notify from app {} (non-JSON payload)", frame.appId);
+        }
+    }
+
     private JSONObject buildSideServiceResponse(final String method, final JSONObject params,
                                                 final int appId) {
         try {
             final JSONObject result = dispatchSideService(method, params, appId);
+            // Spec §8.2: some apps expect the result double-wrapped, exactly as
+            // their official app-side does with res(null, { result: ... }).
+            final JSONObject payload = WRAPPED_RESULT_APPS.contains(appId)
+                    ? new JSONObject().put("result", result)
+                    : result;
             return new JSONObject()
                     .put("jsonrpc", "hmrpcv1")
-                    .put("result", result);
+                    .put("result", payload);
         } catch (final SideServiceException e) {
             return errorResponse(e.code, e.getMessage());
         } catch (final JSONException e) {
@@ -274,6 +370,12 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             case "download": {
                 return download(safeParams, appId, started);
             }
+            case "GET_STATE":
+            case "SET_POWER":
+            case "SET_BRIGHTNESS": {
+                // Casa Panel methods (appId 1026001), implemented natively against Home Assistant
+                return casaPanel(method, safeParams, appId);
+            }
             case "file.out":
             case "file.in.status": {
                 return new JSONObject()
@@ -289,6 +391,20 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                         .put("message", "Image conversion is not available in Gadgetbridge");
             }
             default:
+                if (WRAPPED_RESULT_APPS.contains(appId)) {
+                    // Mimic the official app-side of these apps: unknown methods are
+                    // reported inside result (ok:false), not as a jsonrpc error.
+                    if (appId == CASA_PANEL_APP_ID) {
+                        return new JSONObject()
+                                .put("ok", false)
+                                .put("code", "bad_request")
+                                .put("error", "Método no soportado: " + method);
+                    }
+                    return new JSONObject()
+                            .put("ok", false)
+                            .put("code", "UNKNOWN_METHOD")
+                            .put("message", "Método: " + method);
+                }
                 throw new SideServiceException("UNSUPPORTED_METHOD",
                         "Method not implemented by Gadgetbridge: " + method);
         }
@@ -437,6 +553,404 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         }
     }
 
+    // =====================================================================================
+    // Casa Panel (appId 1026001): GET_STATE / SET_POWER / SET_BRIGHTNESS
+    // Native reimplementation of the official app-side (see app-side/index.js of
+    // /home/asfiel/casa-panel). Settings are read from the side-service prefs with
+    // the same keys used by the watch app: cp_mode, cp_ha_url, cp_ha_token,
+    // cp_lights, cp_sensors, cp_bright_step.
+    // =====================================================================================
+
+    private JSONObject casaPanel(final String method, final JSONObject params, final int appId) {
+        try {
+            return casaPanelInner(method, params, appId);
+        } catch (final CpException e) {
+            LOG.info("Casa Panel {} failed: {} ({})", method, e.getMessage(), e.code);
+            return cpFail(e.code, e.getMessage());
+        } catch (final Exception e) {
+            LOG.error("Unexpected Casa Panel error for {}", method, e);
+            return cpFail("error", "Error inesperado");
+        }
+    }
+
+    private JSONObject casaPanelInner(final String method, final JSONObject params, final int appId)
+            throws CpException, JSONException {
+        final SharedPreferences prefs = sideServicePrefs(appId);
+        final String url = normalizeHaUrl(prefs.getString("cp_ha_url", null));
+        final String modeRaw = prefs.getString("cp_mode", "");
+        final String mode = "ha".equals(modeRaw) || "demo".equals(modeRaw)
+                ? modeRaw
+                : (url.isEmpty() ? "demo" : "ha");
+        final String token = prefs.getString("cp_ha_token", "").trim();
+        final List<String> lights = parseEntityIds(prefs.getString("cp_lights", null), CP_MAX_ENTITIES);
+        final List<String> sensors = parseEntityIds(prefs.getString("cp_sensors", null), CP_MAX_ENTITIES);
+        final int step = clampInt(prefs.getString("cp_bright_step", null), 5, 25, 10);
+
+        switch (method) {
+            case "GET_STATE": {
+                final JSONObject data = "demo".equals(mode)
+                        ? cpDemoState(appId)
+                        : cpHaState(url, token, lights, sensors);
+                data.put("step", step);
+                return new JSONObject().put("ok", true).put("data", data);
+            }
+            case "SET_POWER": {
+                final String id = params.optString("id", "");
+                final boolean on = params.optBoolean("on", false);
+                if ("demo".equals(mode)) {
+                    final CpLight light = cpFindDemoLight(appId, id);
+                    if (light == null) {
+                        throw new CpException("not_found", "Luz no encontrada");
+                    }
+                    light.on = on;
+                } else {
+                    cpHaCommand(url, token, id, on ? "turn_on" : "turn_off", -1);
+                }
+                return new JSONObject().put("ok", true);
+            }
+            case "SET_BRIGHTNESS": {
+                final String id = params.optString("id", "");
+                final int value = clampInt(params.opt("value"), 1, 100, "demo".equals(mode) ? 1 : 100);
+                if ("demo".equals(mode)) {
+                    final CpLight light = cpFindDemoLight(appId, id);
+                    if (light == null) {
+                        throw new CpException("not_found", "Luz no encontrada");
+                    }
+                    light.b = value;
+                    light.on = true;
+                } else {
+                    cpHaCommand(url, token, id, "turn_on", value);
+                }
+                return new JSONObject().put("ok", true);
+            }
+            default:
+                // normally handled by the unknown-method branch of dispatchSideService
+                throw new CpException("bad_request", "Método no soportado: " + method);
+        }
+    }
+
+    private static JSONObject cpFail(final String code, final String message) {
+        try {
+            return new JSONObject()
+                    .put("ok", false)
+                    .put("code", code)
+                    .put("error", message == null ? "Error inesperado" : message);
+        } catch (final JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    private JSONObject cpHaState(final String url, final String token,
+                                final List<String> lights, final List<String> sensors)
+            throws CpException {
+        if (lights.isEmpty() && sensors.isEmpty()) {
+            throw new CpException("config", "Añade al menos una luz o un sensor en los ajustes de la app.");
+        }
+        final JSONObject body;
+        try {
+            body = new JSONObject().put("template", cpTemplate(lights, sensors));
+        } catch (final JSONException e) {
+            throw new CpException("parse", "No se pudo construir la plantilla de Home Assistant.");
+        }
+        final String text = cpCallHa(url, token, "/api/template", "POST", body);
+
+        final JSONObject data;
+        try {
+            data = new JSONObject(text);
+        } catch (final JSONException e) {
+            throw new CpException("parse", "Home Assistant devolvió una respuesta no válida.");
+        }
+        if (!data.has("lights") && !data.has("sensors")) {
+            throw new CpException("parse", "La respuesta de Home Assistant no tiene el formato esperado.");
+        }
+
+        final JSONArray lightsOut;
+        final JSONArray sensorsOut;
+        try {
+            lightsOut = new JSONArray();
+            final JSONArray rawLights = data.optJSONArray("lights");
+            if (rawLights != null) {
+                for (int i = 0; i < rawLights.length(); i++) {
+                    final JSONObject light = rawLights.optJSONObject(i);
+                    if (light == null) {
+                        continue;
+                    }
+                    final String id = cpString(light.opt("id"), "");
+                    lightsOut.put(new JSONObject()
+                            .put("id", id)
+                            .put("name", cpString(light.opt("name"), cpString(light.opt("id"), id.isEmpty() ? "Luz" : id)))
+                            .put("on", light.optBoolean("on"))
+                            .put("hasB", light.optBoolean("hasB"))
+                            .put("b", clampInt(light.opt("b"), 0, 100, 0)));
+                }
+            }
+
+            sensorsOut = new JSONArray();
+            final JSONArray rawSensors = data.optJSONArray("sensors");
+            if (rawSensors != null) {
+                for (int i = 0; i < rawSensors.length(); i++) {
+                    final JSONObject sensor = rawSensors.optJSONObject(i);
+                    if (sensor == null) {
+                        continue;
+                    }
+                    final String id = cpString(sensor.opt("id"), "");
+                    final Object v = sensor.opt("v");
+                    sensorsOut.put(new JSONObject()
+                            .put("id", id)
+                            .put("name", cpString(sensor.opt("name"), cpString(sensor.opt("id"), id.isEmpty() ? "Sensor" : id)))
+                            .put("v", v == null ? "" : String.valueOf(v))
+                            .put("u", cpString(sensor.opt("u"), ""))
+                            .put("dc", cpString(sensor.opt("dc"), ""))
+                            .put("ok", sensor.opt("ok") == null || sensor.optBoolean("ok", true)));
+                }
+            }
+        } catch (final JSONException e) {
+            throw new CpException("parse", "Home Assistant devolvió una respuesta no válida.");
+        }
+
+        try {
+            return new JSONObject()
+                    .put("mode", "ha")
+                    .put("lights", lightsOut)
+                    .put("sensors", sensorsOut)
+                    .put("ts", System.currentTimeMillis());
+        } catch (final JSONException e) {
+            throw new CpException("parse", "Home Assistant devolvió una respuesta no válida.");
+        }
+    }
+
+    private void cpHaCommand(final String url, final String token, final String entityId,
+                             final String service, final int brightnessPct) throws CpException {
+        if (entityId == null || entityId.trim().isEmpty()) {
+            throw new CpException("bad_request", "Entidad no válida.");
+        }
+        final String domain = entityId.startsWith("switch.") ? "switch" : "light";
+        final JSONObject body;
+        try {
+            body = new JSONObject().put("entity_id", entityId);
+            if (brightnessPct >= 0) {
+                body.put("brightness_pct", brightnessPct);
+            }
+        } catch (final JSONException e) {
+            throw new CpException("bad_request", "Entidad no válida.");
+        }
+        cpCallHa(url, token, "/api/services/" + domain + "/" + service, "POST", body);
+    }
+
+    /**
+     * @return the response body as text (HA /api/template returns JSON as text).
+     */
+    private String cpCallHa(final String url, final String token, final String path,
+                           final String method, final JSONObject body) throws CpException {
+        if (url == null || url.isEmpty()) {
+            throw new CpException("config", "Configura la URL de Home Assistant en Zepp.");
+        }
+        if (token == null || token.isEmpty()) {
+            throw new CpException("config", "Configura el token de Home Assistant en Zepp.");
+        }
+        final String target = url + path;
+        try {
+            checkUrlAllowed(target);
+        } catch (final SideServiceException e) {
+            throw new CpException("network", e.getMessage());
+        }
+        final Map<String, String> headers = new HashMap<>();
+        headers.put("Authorization", "Bearer " + token);
+        headers.put("Content-Type", "application/json");
+        final byte[] bodyBytes = body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8);
+        try (InternetHelperHttpResponse response = InternetHelperHttpClient.request(
+                target,
+                HttpRequest.Method.valueOf(method),
+                headers,
+                bodyBytes,
+                false,
+                null,
+                (int) CP_TIMEOUT_MS
+        )) {
+            final int status = response.getStatus();
+            if (status == 401 || status == 403) {
+                throw new CpException("auth", "Token rechazado (" + status + "). Revisa el token de Home Assistant.");
+            }
+            if (status == 404) {
+                throw new CpException("not_found", "URL no encontrada (404). Revisa la dirección de HA.");
+            }
+            if (status >= 400) {
+                String detail = "Home Assistant respondió " + status;
+                try {
+                    final JSONObject payload = new JSONObject(
+                            new String(readLimited(response.getBody(), MAX_RESPONSE_BYTES), StandardCharsets.UTF_8));
+                    if (payload.has("message")) {
+                        detail = String.valueOf(payload.get("message"));
+                    }
+                } catch (final Exception ignored) {
+                    // keep the generic detail
+                }
+                throw new CpException("ha_error", detail.length() > 120 ? detail.substring(0, 120) : detail);
+            }
+            return new String(readLimited(response.getBody(), MAX_RESPONSE_BYTES), StandardCharsets.UTF_8);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CpException("network", "Request interrumpido");
+        } catch (final SideServiceException e) {
+            throw new CpException("ha_error", e.getMessage());
+        } catch (final IOException e) {
+            throw new CpException("network", "No se pudo conectar. Revisa la URL y la red del teléfono.");
+        }
+    }
+
+    private static String cpTemplate(final List<String> lights, final List<String> sensors) {
+        final String lightList = new JSONArray(lights).toString();
+        final String sensorList = new JSONArray(sensors).toString();
+        // Keep in sync with the template in casa-panel/app-side/homeAssistant.js
+        return "{%- set L = " + lightList + " -%}{%- set S = " + sensorList + " -%}" +
+                "{\"lights\":[" +
+                "{% for e in L %}" +
+                "{\"id\":{{ e|tojson }}," +
+                "\"name\":{{ (state_attr(e,\"friendly_name\") or e)|tojson }}," +
+                "\"on\":{{ is_state(e,\"on\")|tojson }}," +
+                "\"hasB\":{{ (state_attr(e,\"brightness\") is not none)|tojson }}," +
+                "\"b\":{{ ((state_attr(e,\"brightness\") or 0)|int(0) * 100 / 255)|round(0)|int }}" +
+                "}{% if not loop.last %},{% endif %}{% endfor %}]," +
+                "\"sensors\":[" +
+                "{% for e in S %}" +
+                "{\"id\":{{ e|tojson }}," +
+                "\"name\":{{ (state_attr(e,\"friendly_name\") or e)|tojson }}," +
+                "\"v\":{{ states(e)|tojson }}," +
+                "\"u\":{{ (state_attr(e,\"unit_of_measurement\") or \"\")|tojson }}," +
+                "\"dc\":{{ (state_attr(e,\"device_class\") or \"\")|tojson }}," +
+                "\"ok\":{{ (states(e) not in [\"unknown\",\"unavailable\"])|tojson }}" +
+                "}{% if not loop.last %},{% endif %}{% endfor %}]}";
+    }
+
+    private JSONObject cpDemoState(final int appId) throws JSONException {
+        final JSONArray lights = new JSONArray();
+        for (final CpLight light : cpDemoLightsFor(appId)) {
+            lights.put(new JSONObject()
+                    .put("id", light.id)
+                    .put("name", light.name)
+                    .put("on", light.on)
+                    .put("hasB", light.hasB)
+                    .put("b", light.b));
+        }
+        final JSONArray sensors = new JSONArray();
+        for (final String[] sensor : CP_DEMO_SENSORS) {
+            sensors.put(new JSONObject()
+                    .put("id", sensor[0])
+                    .put("name", sensor[1])
+                    .put("v", sensor[2])
+                    .put("u", sensor[3])
+                    .put("dc", sensor[4])
+                    .put("ok", true));
+        }
+        return new JSONObject()
+                .put("mode", "demo")
+                .put("lights", lights)
+                .put("sensors", sensors)
+                .put("ts", System.currentTimeMillis());
+    }
+
+    private CpLight cpFindDemoLight(final int appId, final String id) {
+        for (final CpLight light : cpDemoLightsFor(appId)) {
+            if (light.id.equals(id)) {
+                return light;
+            }
+        }
+        return null;
+    }
+
+    private List<CpLight> cpDemoLightsFor(final int appId) {
+        return cpDemoLights.computeIfAbsent(appId, k -> {
+            final List<CpLight> list = new ArrayList<>();
+            list.add(new CpLight("light.sala", "Sala", true, true, 70));
+            list.add(new CpLight("light.cocina", "Cocina", false, true, 100));
+            list.add(new CpLight("light.escritorio", "Escritorio", true, true, 35));
+            list.add(new CpLight("switch.ventilador", "Ventilador", false, false, 0));
+            return list;
+        });
+    }
+
+    private static String normalizeHaUrl(final String raw) {
+        String url = raw == null ? "" : raw.trim();
+        if (url.isEmpty()) {
+            return "";
+        }
+        final String lower = url.toLowerCase(Locale.US);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            url = "http://" + url;
+        }
+        while (url.endsWith("/")) {
+            url = url.substring(0, url.length() - 1);
+        }
+        if (url.toLowerCase(Locale.US).endsWith("/api")) {
+            url = url.substring(0, url.length() - 4);
+        }
+        return url;
+    }
+
+    private static List<String> parseEntityIds(final String raw, final int max) {
+        final List<String> entities = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) {
+            return entities;
+        }
+        final Set<String> seen = new HashSet<>();
+        for (final String item : raw.split("[\\s,;]+")) {
+            final String trimmed = item.trim();
+            if (trimmed.isEmpty() || trimmed.indexOf('.') <= 0 || !seen.add(trimmed)) {
+                continue;
+            }
+            entities.add(trimmed);
+            if (entities.size() >= max) {
+                break;
+            }
+        }
+        return entities;
+    }
+
+    private static String cpString(final Object value, final String fallback) {
+        return value == null || JSONObject.NULL.equals(value) ? fallback : String.valueOf(value);
+    }
+
+    private static int clampInt(final Object value, final int min, final int max, final int fallback) {
+        final Integer parsed;
+        if (value instanceof Number) {
+            parsed = ((Number) value).intValue();
+        } else if (value instanceof String) {
+            try {
+                parsed = Integer.parseInt(((String) value).trim());
+            } catch (final NumberFormatException e) {
+                return fallback;
+            }
+        } else {
+            return fallback;
+        }
+        return Math.max(min, Math.min(max, parsed));
+    }
+
+    private static final class CpException extends Exception {
+        final String code;
+
+        CpException(final String code, final String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    private static final class CpLight {
+        final String id;
+        final String name;
+        final boolean hasB;
+        boolean on;
+        int b;
+
+        CpLight(final String id, final String name, final boolean on, final boolean hasB, final int b) {
+            this.id = id;
+            this.name = name;
+            this.on = on;
+            this.hasB = hasB;
+            this.b = b;
+        }
+    }
+
     private void checkUrlAllowed(final String url) throws SideServiceException {
         final GBDevice device = getSupport().getDevice();
         if (device == null) {
@@ -554,25 +1068,37 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                                          final ZeppOsJsMessage.Data request,
                                          final JSONObject response) {
         final byte[] json = response.toString().getBytes(StandardCharsets.UTF_8);
-        final byte[] inner = ZeppOsJsMessage.encodeData(
-                request.traceId,
-                request.spanId,
-                0,
-                ZeppOsJsMessage.PAYLOAD_TYPE_RESPONSE,
-                1,
-                ZeppOsJsMessage.CONTENT_TYPE_JSON,
-                ZeppOsJsMessage.CONTENT_TYPE_JSON,
-                json
-        );
         final int watchPort = watchPorts.getOrDefault(frame.appId, frame.port1);
-        final byte[] outer = ZeppOsJsMessage.encodeMessage(frame.appId, watchPort, inner);
-        if (outer == null) {
-            LOG.warn("Failed to encode side-service response for app {}", frame.appId);
-            return;
-        }
-        LOG.info("Side-service response app={} method={} bytes={}",
-                frame.appId, response.optJSONObject("error") == null ? "ok" : "error", json.length);
-        write("js app response", outer);
+        // Spec §7.3: outgoing payloads larger than the ZML chunk size are split
+        // into several type=4 messages with increasing seqId.
+        int offset = 0;
+        int seqId = 0;
+        do {
+            final int chunkLength = Math.min(ZeppOsJsMessage.ZML_CHUNK_SIZE, json.length - offset);
+            final boolean finished = offset + chunkLength >= json.length;
+            final byte[] inner = ZeppOsJsMessage.encodeData(
+                    request.traceId,
+                    request.spanId,
+                    seqId,
+                    ZeppOsJsMessage.PAYLOAD_TYPE_RESPONSE,
+                    finished ? ZeppOsJsMessage.OP_CODE_FINISHED : ZeppOsJsMessage.OP_CODE_CONTINUED,
+                    ZeppOsJsMessage.CONTENT_TYPE_JSON,
+                    ZeppOsJsMessage.CONTENT_TYPE_JSON,
+                    Arrays.copyOfRange(json, offset, offset + chunkLength),
+                    json.length
+            );
+            final byte[] outer = ZeppOsJsMessage.encodeMessage(frame.appId, watchPort, inner);
+            if (outer == null) {
+                LOG.warn("Failed to encode side-service response for app {}", frame.appId);
+                return;
+            }
+            write("js app response", outer);
+            offset += chunkLength;
+            seqId++;
+        } while (offset < json.length);
+        LOG.info("Side-service response app={} method={} bytes={} chunks={}",
+                frame.appId, response.optJSONObject("error") == null ? "ok" : "error",
+                json.length, seqId);
     }
 
     private static final class SideServiceException extends Exception {
