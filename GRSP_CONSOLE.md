@@ -140,6 +140,12 @@ A useful convention for the research issue:
 [FAIL] ppg_2pd start       -> no data / error ...
 ```
 
+## Related tools
+
+The **Sensor streaming** developer screen reuses the same script engine, starts a
+GRSP stream from checkboxes and exports every received line as CSV. See
+`GRSP_SENSOR_STREAM.md`.
+
 ## Next steps (the two follow-up PRs)
 
 1. **Barometer**: a minimal `ZeppOsGrspService` that asks for the description, starts the
