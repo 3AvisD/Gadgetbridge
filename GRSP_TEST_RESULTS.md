@@ -75,3 +75,39 @@ capture can be tested without rebuilding.
   enable additional raw types; only the same three types appeared.
 - **Still missing**: the GRSP start command/payload and the notification path
   used for GRSP samples. `0x02`–`0x05` did not respond with the tested payloads.
+
+## Physical validation (watch off-wrist, on a table)
+
+### Accelerometer (`type 0x00`)
+
+Watch face up on a table, not moving:
+
+- X mean ≈ -40 (≈ 0.10 m/s²)
+- Y mean ≈ +82 (≈ -0.20 m/s²)
+- Z typical ≈ -4050 (≈ 9.7 m/s²)
+
+Gravity is on -Z, exactly as expected for a watch lying face up. This confirms that
+`type 0x00` is the accelerometer and that the axes are consistent.
+
+### PPG (`type 0x01`)
+
+| Condition | Mean value | Behaviour |
+|---|---:|---|
+| Sensor uncovered | ≈ 8375 | flat, standard deviation ≈ 5-10 |
+| Sensor covered with fingers | ≈ 120000-126000 | much higher and variable; first samples saturated (`0x7FFFF`) |
+
+The green LEDs turn on when the raw stream starts, and covering the optical sensor
+changes the values dramatically. This confirms that `type 0x01` is the optical/PPG
+channel.
+
+### Raw stream wake-up
+
+When the watch is off-wrist and idle, the raw stream does not always start after the
+legacy start commands. Sending a find-device vibration first (`find=on`) wakes the
+watch and the stream starts. This is a practical limitation of testing off-wrist.
+
+### Barometer
+
+Opening the barometer/altitude app on the watch did not produce any additional raw
+notification types and did not make GRSP `0x03` stream. The barometer start sequence
+is still unknown and needs a capture of the official app talking to the watch.
