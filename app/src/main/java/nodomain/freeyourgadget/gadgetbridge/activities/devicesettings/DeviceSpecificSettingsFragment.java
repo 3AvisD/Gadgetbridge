@@ -410,6 +410,9 @@ public class DeviceSpecificSettingsFragment extends AbstractPreferenceFragment i
         if (permissionHints != null) {
             permissionHints.update();
         }
+        if (deviceSpecificSettingsCustomizer != null) {
+            deviceSpecificSettingsCustomizer.onResume(this);
+        }
     }
 
     private void reloadEnabledPreferences() {

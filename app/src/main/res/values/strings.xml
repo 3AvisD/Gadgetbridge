@@ -3014,7 +3014,7 @@
     <string name="zepp_os_side_service_summary">Messages from third-party watch apps and Internet Helper status</string>
     <string name="zepp_os_internet_helper_ok">Installed and permission granted</string>
     <string name="zepp_os_internet_helper_missing">Not installed. Tap to install or configure it.</string>
-    <string name="zepp_os_internet_helper_permission">Installed, but Gadgetbridge does not have permission. Tap to configure it.</string>
+    <string name="zepp_os_internet_helper_permission">Installed, but Gadgetbridge does not have permission. Tap to request it.</string>
     <string name="yesterdays_activity">Yesterday\'s Activity</string>
     <string name="watch9_time_minutes">Minutes:</string>
     <string name="watch9_time_hours">Hours:</string>

@@ -85,10 +85,11 @@ object InternetHelperHttpClient {
         allowInsecure: Boolean = false,
         networkRequestId: String? = null,
         timeoutMs: Long = 30_000L,
+        bodyTimeoutMs: Long? = null,
     ): InternetHelperHttpResponse {
         val binding = InternetHelperBinding.bind(ACTION, { IHttpService.Stub.asInterface(it) })
         try {
-            return send(binding, url, method, headers, body, allowInsecure, networkRequestId, timeoutMs)
+            return send(binding, url, method, headers, body, allowInsecure, networkRequestId, timeoutMs, bodyTimeoutMs)
         } catch (e: InterruptedException) {
             binding.unbind()
             throw e
@@ -107,8 +108,9 @@ object InternetHelperHttpClient {
         allowInsecure: Boolean,
         networkRequestId: String?,
         timeoutMs: Long,
+        bodyTimeoutMs: Long?,
     ): InternetHelperHttpResponse {
-        val requestDeadline = System.currentTimeMillis() + timeoutMs
+        val bodyDeadline = bodyTimeoutMs?.let { System.currentTimeMillis() + it }
         val latch = CountDownLatch(1)
         val lock = Any()
         var abandoned = false
@@ -187,6 +189,11 @@ object InternetHelperHttpClient {
                 LOG.debug("Failed to close request body write end for {} {}", method, url, e)
             }
             writer?.interrupt()
+            try {
+                writer?.join(1_000L)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
         }
 
         // The Internet Helper does not cancel a request - it writes the body into the pipe until the pipe is
@@ -218,7 +225,8 @@ object InternetHelperHttpClient {
             throw e
         }
         val responseBody = r.body?.let { ParcelFileDescriptor.AutoCloseInputStream(it) } ?: ByteArrayInputStream(ByteArray(0))
-        return InternetHelperHttpResponse(r.status, r.headers, DeadlineInputStream(responseBody, requestDeadline), binding)
+        val boundedBody = bodyDeadline?.let { DeadlineInputStream(responseBody, it) } ?: responseBody
+        return InternetHelperHttpResponse(r.status, r.headers, boundedBody, binding)
     }
 }
 

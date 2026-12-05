@@ -34,6 +34,8 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -48,6 +50,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.net.URLEncoder;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
@@ -110,6 +113,11 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private final List<GBDeviceApp> apps = new ArrayList<>();
     private final ZeppOsFileTransferService fileTransferService;
     private final ConcurrentHashMap<Integer, Integer> watchPorts = new ConcurrentHashMap<>();
+    // Session generation per app, so a response queued for a closed/reopened session is discarded.
+    private final ConcurrentHashMap<Integer, Long> appSessions = new ConcurrentHashMap<>();
+    private final AtomicLong sessionCounter = new AtomicLong(1);
+    // First seqId seen for a message, used to derive the sender's 0/1-based convention.
+    private final ConcurrentHashMap<String, Integer> firstSeqIdByMessage = new ConcurrentHashMap<>();
     // Reassembly buffers for multi-chunk messages: appId -> (traceId, payloadType) -> assembler
     private final ConcurrentHashMap<Integer, ConcurrentHashMap<Long, ZeppOsChunkAssembler>> requestAssemblers = new ConcurrentHashMap<>();
     private final ExecutorService sideServiceExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -157,6 +165,8 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     @Override
     public void dispose() {
         watchPorts.clear();
+        appSessions.clear();
+        firstSeqIdByMessage.clear();
         requestAssemblers.clear();
         sideServiceExecutor.shutdownNow();
     }
@@ -178,6 +188,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         switch (frame.type) {
             case ZeppOsJsMessage.TYPE_OPEN:
                 watchPorts.put(frame.appId, frame.port1);
+                appSessions.put(frame.appId, sessionCounter.getAndIncrement());
                 final byte[] ack = ZeppOsJsMessage.encodeOpenAck(frame);
                 if (ack != null) {
                     write("js app open", ack);
@@ -185,6 +196,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 return;
             case ZeppOsJsMessage.TYPE_CLOSE:
                 watchPorts.remove(frame.appId);
+                appSessions.remove(frame.appId);
                 requestAssemblers.remove(frame.appId);
                 return;
             case ZeppOsJsMessage.TYPE_MESSAGE:
@@ -230,24 +242,11 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         final ConcurrentHashMap<Long, ZeppOsChunkAssembler> byTrace =
                 requestAssemblers.computeIfAbsent(frame.appId, k -> new ConcurrentHashMap<>());
 
-        // Detect the app's seqId convention (0-based standard ZML vs 1-based
-        // older/custom ZML variants), from its own request chunks
-        if (data.seqId == 0) {
-            seqIdBaseByApp.put(frame.appId, 0);
-        } else if (data.seqId == 1
-                && data.opCode == ZeppOsJsMessage.OP_CODE_FINISHED
-                && data.totalLength == data.payloadLength) {
-            // single-chunk message with seqId 1 => 1-based sender
-            seqIdBaseByApp.put(frame.appId, 1);
-        }
-        if (data.totalLength > 1) {
-            if (data.seqId == data.totalLength) {
-                // Multi-chunk sender using seqIds 1..totalLength.
-                seqIdBaseByApp.put(frame.appId, 1);
-            } else if (data.seqId == data.totalLength - 1) {
-                // Multi-chunk sender using seqIds 0..totalLength-1.
-                seqIdBaseByApp.put(frame.appId, 0);
-            }
+        // Remember the first seqId of this message. The base is derived from the
+        // completed request's own sequence range, not from the payload byte length.
+        final String firstSeqKey = frame.appId + ":" + messageKey;
+        if (!byTrace.containsKey(messageKey)) {
+            firstSeqIdByMessage.put(firstSeqKey, data.seqId);
         }
 
         final ZeppOsChunkAssembler assembler = byTrace
@@ -265,7 +264,11 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             }
             return true;
         }
+        final Integer firstSeqId = firstSeqIdByMessage.remove(firstSeqKey);
         dropAssembler(frame.appId, messageKey);
+        if (firstSeqId != null) {
+            seqIdBaseByApp.put(frame.appId, firstSeqId == 0 ? 0 : 1);
+        }
 
         if (data.payloadType == ZeppOsJsMessage.PAYLOAD_TYPE_CALL) {
             handleSideServiceNotify(frame, data, payload);
@@ -286,11 +289,22 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
         final String method = request.optString("method", "");
         final JSONObject params = request.optJSONObject("params");
+        final long session = appSessions.getOrDefault(frame.appId, 0L);
+        final int responsePort = frame.port1 != 0
+                ? frame.port1 : watchPorts.getOrDefault(frame.appId, 20);
 
         try {
             sideServiceExecutor.execute(() -> {
+                if (appSessions.getOrDefault(frame.appId, 0L) != session) {
+                    LOG.info("Dropping side-service response for closed app session {}", frame.appId);
+                    return;
+                }
                 final JSONObject response = buildSideServiceResponse(method, params, frame.appId);
-                sendSideServiceResponse(frame, data, response);
+                if (appSessions.getOrDefault(frame.appId, 0L) != session) {
+                    LOG.info("Dropping side-service response for replaced app session {}", frame.appId);
+                    return;
+                }
+                sendSideServiceResponse(frame, data, response, responsePort);
             });
         } catch (final RejectedExecutionException e) {
             LOG.warn("Side-service executor is shut down, dropping {} from app {}", method, frame.appId);
@@ -299,6 +313,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     }
 
     private void dropAssembler(final int appId, final long messageKey) {
+        firstSeqIdByMessage.remove(appId + ":" + messageKey);
         final ConcurrentHashMap<Long, ZeppOsChunkAssembler> byTrace = requestAssemblers.get(appId);
         if (byTrace != null) {
             byTrace.remove(messageKey);
@@ -478,7 +493,8 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 body,
                 false,
                 null,
-                timeoutMs
+                timeoutMs,
+                (long) timeoutMs
         )) {
             final byte[] bytes = readLimited(response.getBody(), MAX_RESPONSE_BYTES);
             final String text = new String(bytes, StandardCharsets.UTF_8);
@@ -514,6 +530,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
         final File directory = sideDirectory(appId);
         final File target = sideFile(appId, requestedPath);
+        final File temp = new File(directory, target.getName() + ".part");
 
         try (InternetHelperHttpResponse response = InternetHelperHttpClient.request(
                 url,
@@ -522,7 +539,8 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 null,
                 false,
                 null,
-                timeoutMs
+                timeoutMs,
+                (long) timeoutMs
         )) {
             if (response.getStatus() < 200 || response.getStatus() >= 300) {
                 throw new SideServiceException("HTTP_" + response.getStatus(),
@@ -536,7 +554,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             final MessageDigest digest = sha256();
             long size = 0;
             try (InputStream input = response.getBody();
-                 FileOutputStream output = new FileOutputStream(target)) {
+                 FileOutputStream output = new FileOutputStream(temp)) {
                 final byte[] buffer = new byte[8192];
                 int read;
                 while ((read = input.read(buffer)) >= 0) {
@@ -549,6 +567,13 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 }
             }
 
+            try {
+                Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (final IOException e) {
+                temp.delete();
+                throw new SideServiceException("IO_ERROR", "Failed to replace " + target.getName());
+            }
+
             return new JSONObject()
                     .put("ok", true)
                     .put("statusCode", response.getStatus())
@@ -558,14 +583,14 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                     .put("sha256", toHex(digest.digest()))
                     .put("ms", System.currentTimeMillis() - started);
         } catch (final SideServiceException e) {
-            target.delete();
+            temp.delete();
             throw e;
         } catch (final InterruptedException e) {
-            target.delete();
+            temp.delete();
             Thread.currentThread().interrupt();
             throw new SideServiceException("INTERRUPTED", "Download was interrupted");
         } catch (final IOException e) {
-            target.delete();
+            temp.delete();
             throw new SideServiceException("NETWORK_ERROR", e.getMessage() == null ? e.toString() : e.getMessage());
         }
     }
@@ -924,7 +949,8 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 null,
                 false,
                 null,
-                timeoutMs
+                timeoutMs,
+                (long) timeoutMs
         )) {
             if (response.getStatus() < 200 || response.getStatus() >= 300) {
                 throw new SideServiceException("HTTP_" + response.getStatus(),
@@ -1050,9 +1076,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
     private void sendSideServiceResponse(final ZeppOsJsMessage.Frame frame,
                                          final ZeppOsJsMessage.Data request,
-                                         final JSONObject response) {
+                                         final JSONObject response,
+                                         final int watchPort) {
         final byte[] json = response.toString().getBytes(StandardCharsets.UTF_8);
-        final int watchPort = frame.port1 != 0 ? frame.port1 : watchPorts.getOrDefault(frame.appId, 20);
         final int seqIdBase = seqIdBaseByApp.getOrDefault(frame.appId, 0);
         // Spec §7.3: outgoing payloads larger than the ZML chunk size are split
         // into several type=4 messages with increasing seqId.

@@ -19,6 +19,8 @@ package nodomain.freeyourgadget.gadgetbridge.devices.huami.zeppos;
 import static nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsUtils.hidePrefIfNoneVisible;
 import static nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsUtils.populateOrHideListPreference;
 
+import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Parcel;
 
@@ -69,24 +71,7 @@ public class ZeppOsSettingsCustomizer extends HuamiSettingsCustomizer {
     public void customizeSettings(final DeviceSpecificSettingsHandler handler, final Prefs prefs, final String rootKey) {
         super.customizeSettings(handler, prefs, rootKey);
 
-        final Preference internetHelperStatus = handler.findPreference("pref_zepp_os_internet_helper_status");
-        if (internetHelperStatus != null) {
-            final boolean installed = AndroidUtils.isPackageInstalled(PermissionsUtils.PACKAGE_INTERNET_HELPER);
-            final boolean hasPermission = installed && PermissionsUtils.checkPermission(
-                    handler.getContext(), PermissionsUtils.CUSTOM_PERM_INTERNET_HELPER);
-            if (!installed) {
-                internetHelperStatus.setSummary(R.string.zepp_os_internet_helper_missing);
-            } else if (!hasPermission) {
-                internetHelperStatus.setSummary(R.string.zepp_os_internet_helper_permission);
-            } else {
-                internetHelperStatus.setSummary(R.string.zepp_os_internet_helper_ok);
-            }
-            internetHelperStatus.setOnPreferenceClickListener(preference -> {
-                handler.getContext().startActivity(new Intent(
-                        handler.getContext(), InternetHelperPreferencesActivity.class));
-                return true;
-            });
-        }
+        updateInternetHelperStatus(handler);
 
         // These are not reported by the normal configs
         populateOrHideListPreference(HuamiConst.PREF_DISPLAY_ITEMS_SORTABLE, handler, prefs);
@@ -522,4 +507,39 @@ public class ZeppOsSettingsCustomizer extends HuamiSettingsCustomizer {
             return new ZeppOsSettingsCustomizer[size];
         }
     };
+    @Override
+    public void onResume(final DeviceSpecificSettingsHandler handler) {
+        updateInternetHelperStatus(handler);
+    }
+
+    private void updateInternetHelperStatus(final DeviceSpecificSettingsHandler handler) {
+        final Preference status = handler.findPreference("pref_zepp_os_internet_helper_status");
+        if (status == null) {
+            return;
+        }
+
+        final Context context = handler.getContext();
+        final boolean installed = AndroidUtils.isPackageInstalled(PermissionsUtils.PACKAGE_INTERNET_HELPER);
+        final boolean hasPermission = installed && PermissionsUtils.checkPermission(
+                context, PermissionsUtils.CUSTOM_PERM_INTERNET_HELPER);
+
+        if (!installed) {
+            status.setSummary(R.string.zepp_os_internet_helper_missing);
+        } else if (!hasPermission) {
+            status.setSummary(R.string.zepp_os_internet_helper_permission);
+        } else {
+            status.setSummary(R.string.zepp_os_internet_helper_ok);
+        }
+
+        status.setOnPreferenceClickListener(preference -> {
+            if (installed && !hasPermission && context instanceof Activity) {
+                PermissionsUtils.requestPermission(
+                        (Activity) context, PermissionsUtils.CUSTOM_PERM_INTERNET_HELPER);
+            } else {
+                context.startActivity(new Intent(context, InternetHelperPreferencesActivity.class));
+            }
+            return true;
+        });
+    }
+
 }
