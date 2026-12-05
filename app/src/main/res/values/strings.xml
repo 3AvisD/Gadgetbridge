@@ -3008,6 +3008,13 @@
     <string name="zepp_os_watchface_vital">Vital</string>
     <string name="zepp_os_sun_moon_utc_title">Send sun/moon times in UTC</string>
     <string name="zepp_os_sun_moon_utc_summary">Enable this if your watch is displaying wrong values for sun and moon times</string>
+    <string name="zepp_os_watch_app_messages">Allow third-party watch-app messages</string>
+    <string name="zepp_os_watch_app_messages_summary">Allow third-party watch apps to send side-service messages to Gadgetbridge. Default: off.</string>
+    <string name="zepp_os_side_service">Side service</string>
+    <string name="zepp_os_side_service_summary">Messages from third-party watch apps and Internet Helper status</string>
+    <string name="zepp_os_internet_helper_ok">Installed and permission granted</string>
+    <string name="zepp_os_internet_helper_missing">Not installed. Tap to install or configure it.</string>
+    <string name="zepp_os_internet_helper_permission">Installed, but Gadgetbridge does not have permission. Tap to request it.</string>
     <string name="yesterdays_activity">Yesterday\'s Activity</string>
     <string name="watch9_time_minutes">Minutes:</string>
     <string name="watch9_time_hours">Hours:</string>

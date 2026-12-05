@@ -90,7 +90,7 @@ public class ZeppOsFileTransferV2 extends ZeppOsFileTransferImpl {
     }
 
     @Override
-    public void uploadFile(final FileTransferRequest request) {
+    public boolean uploadFile(final FileTransferRequest request) {
         if (request.isCompressed()) {
             throw new IllegalArgumentException("V1/V2 does not support compressed transfers");
         }
@@ -116,6 +116,7 @@ public class ZeppOsFileTransferV2 extends ZeppOsFileTransferImpl {
         mFileTransferService.write("send file upload request", buf.array());
 
         mSessionRequests.put(session, request);
+        return true;
     }
 
     @Override

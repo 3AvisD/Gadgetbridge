@@ -466,7 +466,31 @@ public class BitmapUtil {
      */
     @Nullable
     public static Bitmap decodeFileUpright(final String path) {
-        final Bitmap bitmap = BitmapFactory.decodeFile(path);
+        return decodeFileUpright(path, 0);
+    }
+
+    /**
+     * Decode a file, applying EXIF orientation, optionally downsampling it while decoding
+     * so an oversized source is never allocated at full resolution.
+     */
+    public static Bitmap decodeFileUpright(final String path, final int maxDimension) {
+        final BitmapFactory.Options options = new BitmapFactory.Options();
+        if (maxDimension > 0) {
+            final BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return null;
+            }
+            int sampleSize = 1;
+            while (bounds.outWidth / (sampleSize * 2) >= maxDimension
+                    || bounds.outHeight / (sampleSize * 2) >= maxDimension) {
+                sampleSize *= 2;
+            }
+            options.inSampleSize = sampleSize;
+        }
+
+        final Bitmap bitmap = BitmapFactory.decodeFile(path, options);
         if (bitmap == null) {
             return null;
         }

@@ -58,4 +58,13 @@ public interface DeviceSpecificSettingsCustomizer extends Parcelable {
     default void onDeviceChanged(final DeviceSpecificSettingsHandler handler) {
         // Nothing to do by default
     }
+
+    /**
+     * Called when the settings screen resumes, e.g. after returning from an external activity.
+     *
+     * @param handler the {@link DeviceSpecificSettingsHandler}
+     */
+    default void onResume(final DeviceSpecificSettingsHandler handler) {
+        // Nothing to do by default
+    }
 }

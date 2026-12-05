@@ -103,12 +103,12 @@ public class ZeppOsFileTransferV3 extends ZeppOsFileTransferImpl {
     }
 
     @Override
-    public void uploadFile(final FileTransferRequest request) {
+    public boolean uploadFile(final FileTransferRequest request) {
         if (currentSendRequest != null) {
             if (System.currentTimeMillis() - lastSendActivityMillis < TRANSFER_TIMEOUT_THRESHOLD_MILLIS) {
                 LOG.warn("Already uploading {}", currentSendRequest.getFilename());
                 request.getCallback().onFileUploadFinish(false);
-                return;
+                return false;
             }
 
             LOG.warn("Timing out existing upload request for {}", currentSendRequest.getFilename());
@@ -147,6 +147,7 @@ public class ZeppOsFileTransferV3 extends ZeppOsFileTransferImpl {
         currentSendSession = session;
         currentSendRequest = request;
         lastSendActivityMillis = System.currentTimeMillis();
+        return true;
     }
 
     @Override

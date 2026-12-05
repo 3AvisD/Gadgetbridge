@@ -81,14 +81,14 @@ public class ZeppOsFileTransferService extends AbstractZeppOsService {
         write(builder, new byte[]{ZeppOsFileTransferImpl.CMD_CAPABILITIES_REQUEST});
     }
 
-    public void sendFile(final String url, final String filename, final byte[] bytes, final boolean compress, final Callback callback) {
+    public boolean sendFile(final String url, final String filename, final byte[] bytes, final boolean compress, final Callback callback) {
         if (impl == null) {
             LOG.error("Service not initialized, refusing to send {}", url);
             callback.onFileUploadFinish(false);
-            return;
+            return false;
         }
 
-        impl.uploadFile(url, filename, bytes, compress, callback);
+        return impl.uploadFile(url, filename, bytes, compress, callback);
     }
 
     public void onCharacteristicChanged(final UUID characteristicUUID, final byte[] value) {
