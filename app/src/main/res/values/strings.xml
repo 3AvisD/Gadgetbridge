@@ -3506,6 +3506,7 @@
     <string name="workoutSets">Sets</string>
     <string name="workout_set_i">Set %1d</string>
     <string name="workout_set_reps">Repetitions</string>
+    <string name="workout_exercise">Exercise</string>
     <string name="workout_set_repetitions">%1d x</string>
     <string name="workout_set_repetitions_weight_kg">%1$d x %2$.2f kg</string>
     <string name="workout_set_repetitions_weight_lbs">%1$d x %2$.2f lbs</string>
@@ -6949,4 +6950,7 @@ The result is the average of all the measurements.</string>
     <string name="zepp_os_weather_name">City name</string>
     <string name="zepp_os_weather_key">Location key (lat,lon,...)</string>
     <string name="zepp_os_weather_fields_required">Name and location key are required</string>
+    <string name="workout_muscles_used">Muscles used</string>
+    <string name="workout_muscles_none">No exercise selected on the watch for this workout</string>
+    <string name="workout_muscles_unmatched">Exercise recorded on the watch, but not found in the catalog</string>
 </resources>

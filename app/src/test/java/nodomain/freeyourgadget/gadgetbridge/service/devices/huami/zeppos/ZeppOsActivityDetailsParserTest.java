@@ -49,6 +49,7 @@ public class ZeppOsActivityDetailsParserTest extends TestBase {
     private static final int TYPE_TIMESTAMP = 1;
     private static final int TYPE_STATUS = 4;
     private static final int TYPE_HEARTRATE = 8;
+    private static final int TYPE_STRENGTH_SET = 15;
     private static final int TYPE_SWIMMING_INTERVAL = 20;
 
     private static final int STATUS_STOP = 6;
@@ -123,6 +124,22 @@ public class ZeppOsActivityDetailsParserTest extends TestBase {
         assertNotNull(track);
         assertTrue(track.getLengths().isEmpty());
         assertEquals(1, track.getSegments().size());
+    }
+
+    @Test
+    public void strengthSetCarriesActionType() throws Exception {
+        final byte[] bytes = stream(
+                tlv(TYPE_TIMESTAMP, timestamp(BASE_MILLIS)),
+                tlv(TYPE_STRENGTH_SET, strengthSet(1_000, 62, 10, 40.0f))
+        );
+
+        final ZeppOsActivityTrack track = parse(bytes);
+
+        assertEquals(1, track.getStrengthSets().size());
+        final ZeppOsActivityTrack.StrengthSet set = track.getStrengthSets().get(0);
+        assertEquals(62, set.actionType());
+        assertEquals(10, set.reps());
+        assertEquals(40.0f, set.weightKg(), 0.001f);
     }
 
     @Test
@@ -219,6 +236,23 @@ public class ZeppOsActivityDetailsParserTest extends TestBase {
 
     private static byte[] heartRate(final int offsetMillis, final int heartRate) {
         return payload(3).putShort((short) offsetMillis).put((byte) heartRate).array();
+    }
+
+    private static byte[] strengthSet(final int offsetMillis,
+                                      final int actionType,
+                                      final int reps,
+                                      final float weightKg) {
+        return payload(34)
+                .putShort((short) offsetMillis) // 0-1
+                .putShort((short) 1) // 2-3 set number
+                .put(new byte[7]) // 4-10
+                .putShort((short) actionType) // 11-12
+                .putShort((short) 0) // 13-14
+                .putShort((short) reps) // 15-16
+                .put((byte) 0) // 17
+                .putShort((short) Math.round(weightKg * 10)) // 18-19
+                .put(new byte[14]) // 20-33
+                .array();
     }
 
     private static byte[] swimmingInterval(final int offsetMillis,

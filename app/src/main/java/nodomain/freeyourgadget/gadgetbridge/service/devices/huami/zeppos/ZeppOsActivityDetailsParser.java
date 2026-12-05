@@ -468,15 +468,17 @@ public class ZeppOsActivityDetailsParser extends AbstractHuamiActivityDetailsPar
     }
 
     private void consumeStrengthSet(final ByteBuffer buf) {
-        buf.get(new byte[15]); // ?
+        buf.get(new byte[11]); // ?
+        final int actionType = buf.getShort() & 0xffff;
+        buf.getShort(); // ?
         final int reps = buf.getShort() & 0xffff;
         buf.get(); // 0?
         final int weight = buf.getShort() & 0xffff;
         buf.get(new byte[14]); // ffff... ?
 
-        activityTrack.addStrengthSet(reps, weight != 0xffff ? weight / 10f : -1);
+        activityTrack.addStrengthSet(actionType, reps, weight != 0xffff ? weight / 10f : -1);
 
-        trace("Consumed strength set: reps={}, weightKg={}", reps, weight);
+        trace("Consumed strength set: actionType={}, reps={}, weightKg={}", actionType, reps, weight);
     }
 
     private void consumeSwimmingInterval(final ByteBuffer buf) {
