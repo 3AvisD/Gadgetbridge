@@ -375,6 +375,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
         short endpoint = 0;
         boolean encrypted = false;
         int defaultDelay = 300;
+        ZeppOsConsole.INSTANCE.append("-- script start " + new Date() + " --");
         try {
             for (final String rawLine : script.split("\n")) {
                 final String line = rawLine.trim();

@@ -16,6 +16,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.activities.zeppos
 
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
 import android.widget.CheckBox
@@ -69,6 +70,7 @@ class ZeppOsCommandConsoleActivity : AbstractGBActivity() {
 
         findViewById<Button>(R.id.consoleRun).setOnClickListener { runScript() }
         findViewById<Button>(R.id.consoleClear).setOnClickListener { ZeppOsConsole.clear() }
+        findViewById<Button>(R.id.consoleShare).setOnClickListener { shareLog() }
         findViewById<Button>(R.id.consolePresetDesc).setOnClickListener {
             applyPreset("interpret=grsp\ngrsp_desc")
         }
@@ -110,6 +112,20 @@ class ZeppOsCommandConsoleActivity : AbstractGBActivity() {
             log.text = text
             logScroll.post { logScroll.fullScroll(ScrollView.FOCUS_DOWN) }
         }
+    }
+
+    private fun shareLog() {
+        val text = log.text.toString()
+        if (text.isEmpty()) {
+            Toast.makeText(this, R.string.zepp_os_console_log_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.zepp_os_command_console))
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(intent, getString(R.string.zepp_os_console_share)))
     }
 
     private fun applyPreset(body: String) {

@@ -114,6 +114,13 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="@string/zepp_os_console_clear" />
+
+        <Button
+            android:id="@+id/consoleShare"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/zepp_os_console_share" />
     </LinearLayout>
 
     <ScrollView
