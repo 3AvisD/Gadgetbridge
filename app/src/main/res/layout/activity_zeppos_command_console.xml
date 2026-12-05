@@ -53,78 +53,25 @@
         android:textSize="12sp"
         android:text="endpoint=000e\nencrypted=false\ndelay=300\nsend=0b\nsend=05" />
 
-    <HorizontalScrollView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:scrollbars="none">
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
-        <LinearLayout
+        <Spinner
+            android:id="@+id/consolePresetSpinner"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/consolePresetLoad"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/consolePresetDesc"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_desc" />
-
-            <Button
-                android:id="@+id/consolePresetBarometer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_barometer" />
-
-            <Button
-                android:id="@+id/consolePresetMotion"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_motion" />
-
-            <Button
-                android:id="@+id/consolePresetPpg"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_ppg" />
-
-            <Button
-                android:id="@+id/consolePresetProbe"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_probe" />
-
-            <Button
-                android:id="@+id/consolePresetRaw"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_raw" />
-
-            <Button
-                android:id="@+id/consolePresetCmd"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_cmd" />
-
-            <Button
-                android:id="@+id/consolePresetScan"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_scan" />
-
-            <Button
-                android:id="@+id/consolePresetSweep"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_sweep" />
-
-            <Button
-                android:id="@+id/consolePresetStop"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/zepp_os_console_preset_stop" />
-        </LinearLayout>
-    </HorizontalScrollView>
+            android:text="@string/zepp_os_console_preset_load" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"

@@ -6922,8 +6922,8 @@ The result is the average of all the measurements.</string>
     <string name="magic_touch_head_init_title">Massage head init</string>
     <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
     <string name="magic_touch_turn_on_first">Turn the massager on first</string>
-    <string name="zepp_os_command_console">Zepp OS command console</string>
-    <string name="zepp_os_command_console_summary">Send raw 2021 payload sequences and read watch responses</string>
+    <string name="zepp_os_command_console">Bluetooth terminal (Zepp OS)</string>
+    <string name="zepp_os_command_console_summary">Run predefined scripts and read-only file commands on the watch</string>
     <string name="zepp_os_console_endpoint">Endpoint</string>
     <string name="zepp_os_console_encrypted">Encrypted</string>
     <string name="zepp_os_console_delay">Delay ms</string>
@@ -6942,4 +6942,11 @@ The result is the average of all the measurements.</string>
     <string name="zepp_os_console_preset_scan">GRSP scan</string>
     <string name="zepp_os_console_preset_sweep">Raw sweep</string>
     <string name="zepp_os_console_preset_stop">GRSP stop</string>
+    <string name="zepp_os_console_preset_load">Load preset</string>
+    <string name="zepp_os_console_preset_files_root">Files: list /</string>
+    <string name="zepp_os_console_preset_files_data">Files: list /mnt/data</string>
+    <string name="zepp_os_console_preset_files_map">Files: list /mnt/data/map</string>
+    <string name="zepp_os_console_preset_files_space">Files: free space /mnt/data</string>
+    <string name="zepp_os_console_preset_files_biocharge">Files: download BioCharge minutes</string>
+    <string name="zepp_os_console_preset_files_wake">Files: download BioCharge wake-up</string>
 </resources>

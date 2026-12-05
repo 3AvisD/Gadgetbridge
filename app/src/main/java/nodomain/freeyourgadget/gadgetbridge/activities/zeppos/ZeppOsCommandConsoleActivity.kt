@@ -18,10 +18,12 @@ package nodomain.freeyourgadget.gadgetbridge.activities.zeppos
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import nodomain.freeyourgadget.gadgetbridge.GBApplication
@@ -48,6 +50,7 @@ class ZeppOsCommandConsoleActivity : AbstractGBActivity() {
     private lateinit var encrypted: CheckBox
     private lateinit var delay: EditText
     private lateinit var script: EditText
+    private lateinit var presetSpinner: Spinner
     private lateinit var log: TextView
     private lateinit var logScroll: ScrollView
 
@@ -63,96 +66,25 @@ class ZeppOsCommandConsoleActivity : AbstractGBActivity() {
         encrypted = findViewById(R.id.consoleEncrypted)
         delay = findViewById(R.id.consoleDelay)
         script = findViewById(R.id.consoleScript)
+        presetSpinner = findViewById(R.id.consolePresetSpinner)
         log = findViewById(R.id.consoleLog)
         logScroll = findViewById(R.id.consoleLogScroll)
 
-        applyPreset("interpret=grsp\ngrsp_desc")
+        val presets = buildPresets()
+        presetSpinner.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            presets.map { it.label }
+        )
+        findViewById<Button>(R.id.consolePresetLoad).setOnClickListener {
+            val preset = presets.getOrNull(presetSpinner.selectedItemPosition) ?: return@setOnClickListener
+            applyPreset(preset.body, preset.endpoint)
+        }
+        applyPreset(presets[0].body, presets[0].endpoint)
 
         findViewById<Button>(R.id.consoleRun).setOnClickListener { runScript() }
         findViewById<Button>(R.id.consoleClear).setOnClickListener { ZeppOsConsole.clear() }
         findViewById<Button>(R.id.consoleShare).setOnClickListener { shareLog() }
-        findViewById<Button>(R.id.consolePresetDesc).setOnClickListener {
-            applyPreset("interpret=grsp\ngrsp_desc")
-        }
-        findViewById<Button>(R.id.consolePresetBarometer).setOnClickListener {
-            applyPreset(
-                "interpret=grsp\n" +
-                    "grsp_desc\n" +
-                    "wait=1000\n" +
-                    "grsp_start=barometer\n" +
-                    "wait=10000\n" +
-                    "grsp_stop"
-            )
-        }
-        findViewById<Button>(R.id.consolePresetMotion).setOnClickListener {
-            applyPreset(
-                "interpret=grsp\n" +
-                    "grsp_desc\n" +
-                    "wait=1000\n" +
-                    "grsp_start=gsensor,gyroscope,magnetic\n" +
-                    "wait=10000\n" +
-                    "grsp_stop"
-            )
-        }
-        findViewById<Button>(R.id.consolePresetPpg).setOnClickListener {
-            applyPreset(
-                "interpret=grsp\n" +
-                    "grsp_desc\n" +
-                    "wait=1000\n" +
-                    "grsp_start=ppg_2pd,spo2_2pd\n" +
-                    "wait=10000\n" +
-                    "grsp_stop"
-            )
-        }
-        findViewById<Button>(R.id.consolePresetProbe).setOnClickListener {
-            applyPreset(
-                "interpret=grsp\n" +
-                    "grsp_set=barometer,odr=1\n" +
-                    "grsp_sensor_cmd=1\n" +
-                    "send=03\n" +
-                    "wait=3000\n" +
-                    "send=04\n" +
-                    "grsp_sensor_cmd=2\n" +
-                    "send=03\n" +
-                    "wait=3000\n" +
-                    "send=04\n" +
-                    "grsp_sensor_cmd=0"
-            )
-        }
-        findViewById<Button>(R.id.consolePresetRaw).setOnClickListener {
-            applyPreset(
-                "interpret=grsp\n" +
-                    "raw_sensor=on\n" +
-                    "wait=5000\n" +
-                    "raw_sensor=off"
-            )
-        }
-        findViewById<Button>(R.id.consolePresetCmd).setOnClickListener {
-            applyPreset(
-                "interpret=grsp\n" +
-                    "send=00 00\n" +
-                    "wait=1000\n" +
-                    "send=00 01\n" +
-                    "wait=1000\n" +
-                    "send=05\n" +
-                    "wait=1000"
-            )
-        }
-        findViewById<Button>(R.id.consolePresetScan).setOnClickListener {
-            applyPreset("interpret=grsp\ngrsp_scan")
-        }
-        findViewById<Button>(R.id.consolePresetSweep).setOnClickListener {
-            applyPreset(
-                "interpret=grsp\n" +
-                    "raw_notify=on\n" +
-                    "raw_sweep\n" +
-                    "raw_notify=off"
-            )
-        }
-        findViewById<Button>(R.id.consolePresetStop).setOnClickListener {
-            applyPreset("interpret=grsp\ngrsp_stop")
-        }
-
         ZeppOsConsole.output.observe(this) { text ->
             log.text = text
             logScroll.post { logScroll.smoothScrollTo(0, log.height) }
@@ -173,12 +105,72 @@ class ZeppOsCommandConsoleActivity : AbstractGBActivity() {
         startActivity(Intent.createChooser(intent, getString(R.string.zepp_os_console_share)))
     }
 
-    private fun applyPreset(body: String) {
-        endpoint.setText("0025")
+    private fun applyPreset(body: String, endpointValue: String = "0025") {
+        endpoint.setText(endpointValue)
         encrypted.isChecked = false
         delay.setText("500")
         script.setText(body)
     }
+
+    private data class ConsolePreset(val label: String, val endpoint: String, val body: String)
+
+    private fun buildPresets(): List<ConsolePreset> = listOf(
+        ConsolePreset(getString(R.string.zepp_os_console_preset_desc), "0025", "interpret=grsp\ngrsp_desc"),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_barometer), "0025",
+            "interpret=grsp\ngrsp_desc\nwait=1000\ngrsp_start=barometer\nwait=10000\ngrsp_stop"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_motion), "0025",
+            "interpret=grsp\ngrsp_desc\nwait=1000\ngrsp_start=gsensor,gyroscope,magnetic\nwait=10000\ngrsp_stop"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_ppg), "0025",
+            "interpret=grsp\ngrsp_desc\nwait=1000\ngrsp_start=ppg_2pd,spo2_2pd\nwait=10000\ngrsp_stop"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_probe), "0025",
+            "interpret=grsp\ngrsp_set=barometer,odr=1\ngrsp_sensor_cmd=1\nsend=03\nwait=3000\nsend=04\ngrsp_sensor_cmd=2\nsend=03\nwait=3000\nsend=04\ngrsp_sensor_cmd=0"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_raw), "0025",
+            "interpret=grsp\nraw_sensor=on\nwait=5000\nraw_sensor=off"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_cmd), "0025",
+            "interpret=grsp\nsend=00 00\nwait=1000\nsend=00 01\nwait=1000\nsend=05\nwait=1000"
+        ),
+        ConsolePreset(getString(R.string.zepp_os_console_preset_scan), "0025", "interpret=grsp\ngrsp_scan"),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_sweep), "0025",
+            "interpret=grsp\nraw_notify=on\nraw_sweep\nraw_notify=off"
+        ),
+        ConsolePreset(getString(R.string.zepp_os_console_preset_stop), "0025", "interpret=grsp\ngrsp_stop"),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_files_root), "0030",
+            "text=hm:fs+list=/"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_files_data), "0030",
+            "text=hm:fs+list=/mnt/data"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_files_map), "0030",
+            "text=hm:fs+list=/mnt/data/map"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_files_space), "0030",
+            "text=hm:fs+space=/mnt/data"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_files_biocharge), "0030",
+            "text=hm:fs+getfile=/mnt/data/health_biocharge_mins_data\nwait=5000"
+        ),
+        ConsolePreset(
+            getString(R.string.zepp_os_console_preset_files_wake), "0030",
+            "text=hm:fs+getfile=/mnt/data/health_biocharge_wakeup_data\nwait=5000"
+        ),
+    )
 
     private fun runScript() {
         val body = buildString {

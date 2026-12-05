@@ -1,7 +1,8 @@
-# GRSP sensor streaming console (MVP)
+# Zepp OS Bluetooth terminal (developer console)
 
-This branch adds a small **developer console** to Gadgetbridge for exploring the Zepp OS
-`GRSP` sensor streaming module (`0x25`) without recompiling for every attempt.
+This branch adds a small **developer terminal** to Gadgetbridge. It provides
+predefined scripts for the Zepp OS `GRSP` sensor module (`0x25`) and read-only
+commands for the watch filesystem (`0x30`), without recompiling for every attempt.
 
 > **Status: research / experimental.** The GRSP command numbers and payload layouts are
 > inferred from the watch firmware. They must be validated with a real BLE capture before
@@ -14,10 +15,10 @@ companion documentation PR **#7533** (`docs/zepp-os-grsp-sensor-streaming.md`).
 
 1. Install the debug APK (`app-mainline-debug.apk`).
 2. Connect the watch.
-3. Device settings → **Developer** → **Zepp OS command console**.
-4. Edit the script in the text box and press **Run**. Responses appear in the log below.
-   The script stays in the editor, so you can change one line and run again without
-   rebuilding the APK.
+3. Device settings → **Developer** → **Bluetooth terminal (Zepp OS)**.
+4. Choose a preset and tap **Load preset**, or edit the script directly, then press **Run**.
+   Responses appear in the log below. The script stays in the editor, so you can change
+   one line and run again without rebuilding the APK.
 
 ## Script syntax
 
@@ -37,7 +38,7 @@ wait=1000
 # raw hex payload
 send=00
 # raw UTF-8 payload
-text=hm:fs+ls+/
+text=hm:fs+list=/mnt/data
 # cmd 0x01 + all-sensor mask: returns the sensor table
 grsp_desc
 # cmd 0x01 + sensor mask: returns the description for that mask
@@ -88,16 +89,37 @@ The mask sent by `grsp_set`/`grsp_start` is `1 << sensor_type`, little-endian `u
 
 ## Presets
 
-The buttons above the log fill the editor with:
+The preset spinner above the log fills the editor with:
 
 - **GRSP desc** — sends `cmd 0x01` with the all-sensor mask (`01 ff ff ff ff 00`).
   Use this first: the response tells which sensors the watch exposes and the field sizes.
 - **Barometer** — description, then `set_sensor(barometer)` + start, wait 10 s, stop.
 - **Motion** — accelerometer + gyroscope + magnetometer.
 - **PPG/SpO2** — `ppg_2pd` + `spo2_2pd` (try other types if these are rejected).
-- **GRSP stop** — `cmd 0x04`.
+- **GRSP probe / raw / scan / sweep / stop** — the research presets used during
+  protocol discovery.
+- **Files: list /**, **Files: list /mnt/data**, **Files: list /mnt/data/map** — list
+  directories through the terminal endpoint `0x30`.
+- **Files: free space /mnt/data** — read-only free-space query.
+- **Files: download BioCharge minutes / wake-up** — read-only `getfile` requests for
+  the two BioCharge files.
 
 You can change `wait=10000` to a larger value to stream for longer.
+
+## Read-only file presets
+
+The filesystem domain is the terminal endpoint `0x30`, and its syntax is
+`hm:fs+<command>=<path>`. The verified read-only commands are:
+
+```text
+text=hm:fs+list=/mnt/data
+text=hm:fs+space=/mnt/data
+text=hm:fs+getfile=/mnt/data/health_biocharge_mins_data
+```
+
+There is no `cd` command. To move between directories, change the path in `list=`
+(or load the root/data/map preset and edit it). Do not use `pushfile`, `del`, `mv`,
+`mkdir` or `rmdir` from this terminal unless you have a backup; they modify the watch.
 
 ## What to record
 
