@@ -5,14 +5,17 @@ Status: **research note** — no functional change.
 ## 1. Finding
 
 On Zepp OS watches that expose a readiness/energy feature (the watch reports it as
-a `bio_charge` display item, e.g. Amazfit Active 2), the readiness values are
-**not transmitted by the watch**. They are computed by the vendor's phone app and
-only sent to the watch for presentation.
+a `bio_charge` display item, e.g. Amazfit Active 2), we have **not observed the
+watch transmitting readiness values**. In the sessions observed so far, the values
+are computed by the vendor's phone app and only sent to the watch for presentation.
+Whether a device-side estimate exists and is transferred after reconnection is
+still untested.
 
 Consequences:
 
-* There is nothing to fetch for this metric. Instrumenting the protocol and
-  waiting for the watch to send it will not work.
+* No read path has been observed for this metric. Instrumenting the protocol and
+  waiting for the watch to send it did not produce values in our tests; the
+  reconnect case remains untested.
 * The score is produced by a **proprietary algorithm** that runs on the phone.
   The vendor documents it as "BioCharge"/readiness and has published patent
   applications covering the model (readiness from physical energy, mental energy
@@ -48,8 +51,11 @@ How to obtain the capture, using only external observation:
 5. Correlate: the payload sent to the watch right after the values change is the
    one we are looking for.
 
-A capture with known values is enough to describe the format; no decompilation or
-inspection of the vendor app's internals is required.
+A capture with known values may be enough to describe the format when the
+transport is not encrypted. In the capture obtained so far the payload was
+encrypted and the command remained unknown, so describing the format requires
+additional decrypted evidence or a black-box experiment against the watch; no
+decompilation or inspection of the vendor app's internals is required.
 
 ## 3. Proposed Gadgetbridge integration (not implemented here)
 
@@ -129,9 +135,9 @@ for them. Two caveats apply to any score of this kind:
   included as an illustration of the interface. It is not a medical or scientific
   metric and must not be presented to users as one.
 
-The write path has since been observed (see section 6); the exact frame is still
-unknown, so the service should stay out of the tree until that is resolved. The
-interface above is the expected shape.
+Evidence for a write path has since been observed (see section 5); the exact
+frame is still unknown, so the service should stay out of the tree until that is
+resolved. The interface above is the expected shape.
 
 ## 4. Request for review
 
@@ -172,8 +178,9 @@ The app keeps a daily record for the metric in its local health database with
 | `exertionScore` | 18 | exertion for the day |
 | `algoVersion` | 10.10.0.14 | vendor algorithm version |
 
-The watch does not compute these; it displays a value supplied by the app (or
-its own estimate when the app is not connected).
+In the observed session the watch displayed values supplied by the app. Whether
+it can also compute its own estimate while disconnected, and whether that estimate
+is transferred to the phone after reconnection, was not tested.
 
 ### 5.2 Synthetic write test
 
@@ -181,8 +188,10 @@ With the app stopped, the four keys above were set to `50` in the app's local
 record and the app was started again. After it connected, the watch displayed
 `50`. Repeating with `42` and `44` gave the same result.
 
-This shows that the watch accepts a readiness value from the phone and that a
-write-only path is viable.
+This is evidence that the watch displays a readiness value supplied by the phone.
+The test did not capture the write on the wire and did not rule out a cached or
+device-estimated value, so it does not by itself prove that a write-only path is
+viable; a transport capture is still needed.
 
 ### 5.3 Transport
 
