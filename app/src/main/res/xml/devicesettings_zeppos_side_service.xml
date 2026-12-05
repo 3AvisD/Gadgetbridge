@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <SwitchPreferenceCompat
+        android:defaultValue="false"
+        android:key="third_party_apps_watch_app_messages"
+        android:layout="@layout/preference_checkbox"
+        android:summary="@string/zepp_os_watch_app_messages_summary"
+        android:title="@string/zepp_os_watch_app_messages"
+        app:iconSpaceReserved="false" />
+</PreferenceScreen>

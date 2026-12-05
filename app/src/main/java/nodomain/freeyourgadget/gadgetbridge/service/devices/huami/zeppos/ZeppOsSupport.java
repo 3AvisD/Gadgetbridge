@@ -1243,8 +1243,9 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
         if (url.startsWith("jsapp://")) {
             // File transfer from a watch app's TransferFile outbox
-            appsService.onWatchAppFileReceived(url, filename, data);
-            return;
+            if (appsService.onWatchAppFileReceived(url, filename, data)) {
+                return;
+            }
         }
 
         final String fileDownloadsDir = "zepp-os-received-files";

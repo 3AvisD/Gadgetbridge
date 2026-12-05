@@ -78,7 +78,9 @@ import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.service
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsRemindersService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.ZeppOsShortcutCardsService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.filetransfer.ZeppOsFileTransferImpl;
+import nodomain.freeyourgadget.gadgetbridge.util.AndroidUtils;
 import nodomain.freeyourgadget.gadgetbridge.util.FileUtils;
+import nodomain.freeyourgadget.gadgetbridge.util.PermissionsUtils;
 
 public abstract class ZeppOsCoordinator extends HuamiCoordinator {
     public abstract List<String> getDeviceBluetoothNames();
@@ -548,7 +550,8 @@ public abstract class ZeppOsCoordinator extends HuamiCoordinator {
         connection.add(R.xml.devicesettings_expose_hr_thirdparty);
         connection.add(R.xml.devicesettings_bt_connected_advertisement);
         connection.add(R.xml.devicesettings_high_mtu);
-        if (GBApplication.hasInternetAccess()) {
+        if (AndroidUtils.isPackageInstalled(PermissionsUtils.PACKAGE_INTERNET_HELPER)
+                && PermissionsUtils.checkPermission(GBApplication.getContext(), PermissionsUtils.CUSTOM_PERM_INTERNET_HELPER)) {
             // Watch apps may fetch data from the internet via the Internet Helper
             connection.add(R.xml.devicesettings_device_internet_access);
             connection.add(R.xml.devicesettings_device_internet_firewall);
@@ -572,6 +575,7 @@ public abstract class ZeppOsCoordinator extends HuamiCoordinator {
             developer.add(R.xml.devicesettings_ftp_server);
             developer.add(R.xml.devicesettings_ftp_file_browser);
         }
+        developer.add(R.xml.devicesettings_zeppos_side_service);
         developer.add(R.xml.devicesettings_keep_activity_data_on_device);
         developer.add(R.xml.devicesettings_huami2021_fetch_operation_time_unit);
         if (BuildConfig.DEBUG) {

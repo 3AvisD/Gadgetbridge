@@ -12,6 +12,7 @@ import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.io.Closeable
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CountDownLatch
@@ -107,6 +108,7 @@ object InternetHelperHttpClient {
         networkRequestId: String?,
         timeoutMs: Long,
     ): InternetHelperHttpResponse {
+        val requestDeadline = System.currentTimeMillis() + timeoutMs
         val latch = CountDownLatch(1)
         val lock = Any()
         var abandoned = false
@@ -178,6 +180,12 @@ object InternetHelperHttpClient {
                 abandoned = true
                 result?.body?.close()
             }
+            try {
+                // Release the write end so a writer blocked in write() can exit.
+                pipe?.get(1)?.close()
+            } catch (e: IOException) {
+                LOG.debug("Failed to close request body write end for {} {}", method, url, e)
+            }
             writer?.interrupt()
         }
 
@@ -202,8 +210,35 @@ object InternetHelperHttpClient {
         }
         val r = result!!
         LOG.debug("{} {} returned {} {}", method, url, r.status, r.headers)
-        writer?.join(1_000L)
+        try {
+            writer?.join(1_000L)
+        } catch (e: InterruptedException) {
+            abandon()
+            Thread.currentThread().interrupt()
+            throw e
+        }
         val responseBody = r.body?.let { ParcelFileDescriptor.AutoCloseInputStream(it) } ?: ByteArrayInputStream(ByteArray(0))
-        return InternetHelperHttpResponse(r.status, r.headers, responseBody, binding)
+        return InternetHelperHttpResponse(r.status, r.headers, DeadlineInputStream(responseBody, requestDeadline), binding)
+    }
+}
+
+private class DeadlineInputStream(
+    delegate: InputStream,
+    private val deadlineMillis: Long,
+) : FilterInputStream(delegate) {
+    private fun checkDeadline() {
+        if (System.currentTimeMillis() > deadlineMillis) {
+            throw IOException("Response body read timed out")
+        }
+    }
+
+    override fun read(): Int {
+        checkDeadline()
+        return super.read()
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        checkDeadline()
+        return super.read(b, off, len)
     }
 }

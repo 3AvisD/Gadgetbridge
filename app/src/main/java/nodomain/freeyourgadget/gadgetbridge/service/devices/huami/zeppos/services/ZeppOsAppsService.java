@@ -86,6 +86,8 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
     private static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+    private static final int MAX_FILE_OUT_BYTES = 4 * 1024 * 1024;
+    private static final long MAX_DOWNLOAD_BYTES = 32L * 1024 * 1024;
     private static final int MAX_REQUEST_BYTES = 512 * 1024;
     private static final int MAX_PENDING_MESSAGES = 32;
     private static final int BODY_PREVIEW_CHARS = 512;
@@ -216,7 +218,11 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             return false;
         }
 
-        if (requestAssemblers.size() > MAX_PENDING_MESSAGES) {
+        int totalAssemblers = 0;
+        for (final ConcurrentHashMap<Long, ZeppOsChunkAssembler> map : requestAssemblers.values()) {
+            totalAssemblers += map.size();
+        }
+        if (totalAssemblers > MAX_PENDING_MESSAGES) {
             LOG.warn("Too many pending side-service messages, dropping buffers");
             requestAssemblers.clear();
         }
@@ -233,6 +239,15 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 && data.totalLength == data.payloadLength) {
             // single-chunk message with seqId 1 => 1-based sender
             seqIdBaseByApp.put(frame.appId, 1);
+        }
+        if (data.totalLength > 1) {
+            if (data.seqId == data.totalLength) {
+                // Multi-chunk sender using seqIds 1..totalLength.
+                seqIdBaseByApp.put(frame.appId, 1);
+            } else if (data.seqId == data.totalLength - 1) {
+                // Multi-chunk sender using seqIds 0..totalLength-1.
+                seqIdBaseByApp.put(frame.appId, 0);
+            }
         }
 
         final ZeppOsChunkAssembler assembler = byTrace
@@ -497,9 +512,8 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
         checkUrlAllowed(url);
 
-        final String name = sanitizeFileName(requestedPath);
-        final File directory = new File(getContext().getCacheDir(), "zepp_side/" + appId);
-        final File target = new File(directory, name);
+        final File directory = sideDirectory(appId);
+        final File target = sideFile(appId, requestedPath);
 
         try (InternetHelperHttpResponse response = InternetHelperHttpClient.request(
                 url,
@@ -526,6 +540,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 final byte[] buffer = new byte[8192];
                 int read;
                 while ((read = input.read(buffer)) >= 0) {
+                    if (size + read > MAX_DOWNLOAD_BYTES) {
+                        throw new SideServiceException("FILE_TOO_LARGE", "Download exceeds the size limit");
+                    }
                     output.write(buffer, 0, read);
                     digest.update(buffer, 0, read);
                     size += read;
@@ -540,10 +557,15 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                     .put("size", size)
                     .put("sha256", toHex(digest.digest()))
                     .put("ms", System.currentTimeMillis() - started);
+        } catch (final SideServiceException e) {
+            target.delete();
+            throw e;
         } catch (final InterruptedException e) {
+            target.delete();
             Thread.currentThread().interrupt();
             throw new SideServiceException("INTERRUPTED", "Download was interrupted");
         } catch (final IOException e) {
+            target.delete();
             throw new SideServiceException("NETWORK_ERROR", e.getMessage() == null ? e.toString() : e.getMessage());
         }
     }
@@ -560,6 +582,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private JSONObject fileOut(final JSONObject params, final int appId)
             throws SideServiceException, JSONException {
         final int size = Math.max(1, params.optInt("size", 1024));
+        if (size > MAX_FILE_OUT_BYTES) {
+            throw new SideServiceException("INVALID_PARAMS", "size exceeds the transfer limit");
+        }
         final String name = params.optString("name", "file.bin");
         final String filePath = "data://download/" + name;
 
@@ -659,7 +684,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         if (!source.exists()) {
             throw new SideServiceException("FILE_NOT_FOUND", "File not found: " + filePath);
         }
-        Bitmap bmp = BitmapUtil.decodeFileUpright(source.getAbsolutePath());
+        Bitmap bmp = BitmapUtil.decodeFileUpright(source.getAbsolutePath(), SIDE_IMAGE_MAX_DIMENSION);
         if (bmp == null) {
             throw new SideServiceException("INVALID_IMAGE", "Failed to decode " + filePath);
         }
@@ -695,7 +720,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 URLEncoder.encode(params.toString(), StandardCharsets.UTF_8)
         );
         try {
-            fileTransferService.sendFile(url, filename, bytes, false, new ZeppOsFileTransferService.UploadCallback() {
+            final boolean queued = fileTransferService.sendFile(url, filename, bytes, false, new ZeppOsFileTransferService.UploadCallback() {
                 @Override
                 public void onFileUploadFinish(final boolean success) {
                     LOG.info("Watch app file transfer {} finished: {}", filename, success);
@@ -706,18 +731,40 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                     LOG.debug("Watch app file transfer {} progress: {}%", filename, progress);
                 }
             });
-            LOG.info("Enqueued file {} ({} bytes) to watch app {}", filename, bytes.length, appId);
-            return true;
+            if (queued) {
+                LOG.info("Enqueued file {} ({} bytes) to watch app {}", filename, bytes.length, appId);
+            } else {
+                LOG.warn("Could not enqueue file {} to watch app {}", filename, appId);
+            }
+            return queued;
         } catch (final Exception e) {
             LOG.warn("Failed to enqueue file {} to watch app {}: {}", filename, appId, e.getMessage());
             return false;
         }
     }
 
+    private File sideDirectory(final int appId) {
+        final GBDevice device = getSupport().getDevice();
+        final String deviceId = device == null ? "unknown" : device.getAddress().replace(':', '_');
+        return new File(getContext().getCacheDir(), "zepp_side/" + deviceId + "/" + appId);
+    }
+
     private File sideFile(final int appId, final String dataPath) {
-        final String name = sanitizeFileName(dataPath);
-        final File directory = new File(getContext().getCacheDir(), "zepp_side/" + appId);
-        return new File(directory, name);
+        // Use a hash of the complete logical path so different data:// paths cannot collide.
+        final String name = toHex(sha256().digest(dataPath.getBytes(StandardCharsets.UTF_8)));
+        return new File(sideDirectory(appId), name + extensionOf(dataPath));
+    }
+
+    private static String extensionOf(final String path) {
+        final int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        final int dot = path.lastIndexOf('.');
+        if (dot > slash && dot < path.length() - 1) {
+            final String extension = path.substring(dot + 1).replaceAll("[^A-Za-z0-9]", "");
+            if (!extension.isEmpty() && extension.length() <= 8) {
+                return "." + extension;
+            }
+        }
+        return "";
     }
 
     private void saveSideFile(final int appId, final String dataPath, final byte[] bytes)
@@ -756,7 +803,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
      * "log" call, so that it can correlate the transfer (e.g. the watch app's
      * file.in flow).
      */
-    public void onWatchAppFileReceived(final String url, final String filename, final byte[] data) {
+    public boolean onWatchAppFileReceived(final String url, final String filename, final byte[] data) {
         LOG.info("Watch app file received: url={} filename={} length={}", url, filename, data.length);
         final int appId;
         JSONObject transferParams = new JSONObject();
@@ -765,7 +812,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             final String appIdStr = uri.getQueryParameter("appId");
             if (appIdStr == null) {
                 LOG.warn("No appId in jsapp url: {}", url);
-                return;
+                return false;
             }
             appId = Integer.parseInt(appIdStr);
             final String paramsStr = uri.getQueryParameter("params");
@@ -774,13 +821,15 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             }
         } catch (final Exception e) {
             LOG.warn("Failed to parse jsapp url {}: {}", url, e.getMessage());
-            return;
+            return false;
         }
 
         // Keep the file in the side storage
+        boolean saved = true;
         try {
             saveSideFile(appId, "data://in/" + filename, data);
         } catch (final Exception e) {
+            saved = false;
             LOG.warn("Failed to save incoming watch app file {}: {}", filename, e.getMessage());
         }
 
@@ -792,7 +841,8 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                     .put("size", data.length)
                     .put("params", transferParams)
                     .put("sha256", transferParams.has("sha256") ? transferParams.optString("sha256") : JSONObject.NULL)
-                    .put("readyState", "transferred")
+                    .put("readyState", saved ? "transferred" : "error")
+                    .put("ok", saved)
                     .put("ts", System.currentTimeMillis());
             lastWatchAppFiles.put(appId, last);
         } catch (final JSONException ignored) {
@@ -804,7 +854,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             final JSONObject params = new JSONObject()
                     .put("v", 1)
                     .put("test", transferParams.optString("test", "file.in"))
-                    .put("ok", true)
+                    .put("ok", saved)
                     .put("src", "side")
                     .put("ms", 0)
                     .put("bytes", data.length)
@@ -824,6 +874,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         } catch (final JSONException e) {
             LOG.warn("Failed to build file received call: {}", e.getMessage());
         }
+        return saved;
     }
 
     /**
@@ -1001,7 +1052,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                                          final ZeppOsJsMessage.Data request,
                                          final JSONObject response) {
         final byte[] json = response.toString().getBytes(StandardCharsets.UTF_8);
-        final int watchPort = watchPorts.getOrDefault(frame.appId, frame.port1);
+        final int watchPort = frame.port1 != 0 ? frame.port1 : watchPorts.getOrDefault(frame.appId, 20);
         final int seqIdBase = seqIdBaseByApp.getOrDefault(frame.appId, 0);
         // Spec §7.3: outgoing payloads larger than the ZML chunk size are split
         // into several type=4 messages with increasing seqId.

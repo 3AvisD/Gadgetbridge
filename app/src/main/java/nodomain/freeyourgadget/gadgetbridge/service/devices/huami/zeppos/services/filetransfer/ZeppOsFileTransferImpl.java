@@ -67,17 +67,17 @@ public abstract class ZeppOsFileTransferImpl {
         }
     }
 
-    public abstract void uploadFile(final FileTransferRequest request);
+    public abstract boolean uploadFile(final FileTransferRequest request);
 
     public abstract void handleFileDownloadRequest(final byte session, final FileTransferRequest request);
 
     public abstract void onCharacteristicChanged(final UUID characteristicUUID, final byte[] value);
 
-    public void uploadFile(final String url,
-                           final String filename,
-                           final byte[] bytes,
-                           final boolean compress,
-                           final ZeppOsFileTransferService.Callback callback) {
+    public boolean uploadFile(final String url,
+                              final String filename,
+                              final byte[] bytes,
+                              final boolean compress,
+                              final ZeppOsFileTransferService.Callback callback) {
         LOG.info("Sending {} bytes to {} in {}", bytes.length, filename, url);
 
         final FileTransferRequest request = new FileTransferRequest(
@@ -91,7 +91,7 @@ public abstract class ZeppOsFileTransferImpl {
                 callback
         );
 
-        uploadFile(request);
+        return uploadFile(request);
     }
 
     private void handleCapabilitiesResponse(final byte[] payload) {

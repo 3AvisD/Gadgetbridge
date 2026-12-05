@@ -30,6 +30,7 @@ import java.util.TreeMap;
  */
 public final class ZeppOsChunkAssembler {
     public static final int DEFAULT_MAX_BYTES = 512 * 1024;
+    public static final int MAX_CHUNKS = 4096;
 
     private final int maxBytes;
     private final Map<Integer, byte[]> chunks = new TreeMap<>();
@@ -68,6 +69,12 @@ public final class ZeppOsChunkAssembler {
         final int chunkLength = payload == null ? 0 : payload.length;
         if (buffered + chunkLength > this.totalLength) {
             return fail("chunks exceed totalLength " + this.totalLength);
+        }
+        if (chunkLength == 0 && opCode != ZeppOsJsMessage.OP_CODE_FINISHED) {
+            return fail("empty non-terminal chunk");
+        }
+        if (!chunks.containsKey(seqId) && chunks.size() >= MAX_CHUNKS) {
+            return fail("too many chunks");
         }
         if (chunks.put(seqId, payload == null ? new byte[0] : payload) != null) {
             return fail("duplicate seqId " + seqId);
