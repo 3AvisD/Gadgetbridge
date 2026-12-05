@@ -383,12 +383,19 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                     continue;
                 }
                 final int separator = line.indexOf('=');
+                final String key;
+                final String value;
                 if (separator < 0) {
-                    ZeppOsConsole.INSTANCE.append("! invalid line: " + line);
-                    continue;
+                    key = line.toLowerCase(Locale.ROOT);
+                    value = "";
+                    if (!"grsp_desc".equals(key) && !"grsp_stop".equals(key)) {
+                        ZeppOsConsole.INSTANCE.append("! invalid line: " + line);
+                        continue;
+                    }
+                } else {
+                    key = line.substring(0, separator).trim().toLowerCase(Locale.ROOT);
+                    value = line.substring(separator + 1).trim();
                 }
-                final String key = line.substring(0, separator).trim().toLowerCase(Locale.ROOT);
-                final String value = line.substring(separator + 1).trim();
                 switch (key) {
                     case "endpoint":
                         endpoint = (short) Integer.parseInt(value.replace("0x", ""), 16);
@@ -458,6 +465,11 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                         endpoint = ZeppOsGrspCodec.MODULE;
                         sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildStop(), null);
                         Thread.sleep(defaultDelay);
+                        break;
+                    case "raw_sensor":
+                        final boolean rawEnabled = "on".equalsIgnoreCase(value) || "true".equalsIgnoreCase(value);
+                        setRawSensor(rawEnabled);
+                        ZeppOsConsole.INSTANCE.append("raw_sensor=" + rawEnabled);
                         break;
                     default:
                         ZeppOsConsole.INSTANCE.append("! unknown key: " + key);
@@ -1186,6 +1198,10 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
     }
 
     private void handleRawSensorData(final byte[] value) {
+        if (grspInterpret) {
+            ZeppOsConsole.INSTANCE.append("RX RAW  " + GB.hexdump(value));
+        }
+
         // The g values seem to vary between -4100 and 4100, so we scale them
         final float scaleFactor = 4100f;
         final float gravity = -9.81f;

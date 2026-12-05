@@ -104,6 +104,40 @@ class ZeppOsCommandConsoleActivity : AbstractGBActivity() {
                     "grsp_stop"
             )
         }
+        findViewById<Button>(R.id.consolePresetProbe).setOnClickListener {
+            applyPreset(
+                "interpret=grsp\n" +
+                    "grsp_set=barometer,odr=1\n" +
+                    "grsp_sensor_cmd=1\n" +
+                    "send=03\n" +
+                    "wait=3000\n" +
+                    "send=04\n" +
+                    "grsp_sensor_cmd=2\n" +
+                    "send=03\n" +
+                    "wait=3000\n" +
+                    "send=04\n" +
+                    "grsp_sensor_cmd=0"
+            )
+        }
+        findViewById<Button>(R.id.consolePresetRaw).setOnClickListener {
+            applyPreset(
+                "interpret=grsp\n" +
+                    "raw_sensor=on\n" +
+                    "wait=5000\n" +
+                    "raw_sensor=off"
+            )
+        }
+        findViewById<Button>(R.id.consolePresetCmd).setOnClickListener {
+            applyPreset(
+                "interpret=grsp\n" +
+                    "send=00 00\n" +
+                    "wait=1000\n" +
+                    "send=00 01\n" +
+                    "wait=1000\n" +
+                    "send=05\n" +
+                    "wait=1000"
+            )
+        }
         findViewById<Button>(R.id.consolePresetStop).setOnClickListener {
             applyPreset("interpret=grsp\ngrsp_stop")
         }

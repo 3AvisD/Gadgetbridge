@@ -89,6 +89,24 @@
                 android:text="@string/zepp_os_console_preset_ppg" />
 
             <Button
+                android:id="@+id/consolePresetProbe"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_probe" />
+
+            <Button
+                android:id="@+id/consolePresetRaw"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_raw" />
+
+            <Button
+                android:id="@+id/consolePresetCmd"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_cmd" />
+
+            <Button
                 android:id="@+id/consolePresetStop"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

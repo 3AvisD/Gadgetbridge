@@ -6936,5 +6936,8 @@ The result is the average of all the measurements.</string>
     <string name="zepp_os_console_preset_barometer">Barometer</string>
     <string name="zepp_os_console_preset_motion">Motion</string>
     <string name="zepp_os_console_preset_ppg">PPG/SpO2</string>
+    <string name="zepp_os_console_preset_probe">Probe</string>
+    <string name="zepp_os_console_preset_raw">Raw sensor</string>
+    <string name="zepp_os_console_preset_cmd">Cmd probe</string>
     <string name="zepp_os_console_preset_stop">GRSP stop</string>
 </resources>
