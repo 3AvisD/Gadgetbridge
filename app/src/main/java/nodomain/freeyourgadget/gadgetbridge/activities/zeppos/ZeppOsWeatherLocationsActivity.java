@@ -104,7 +104,7 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         root.addView(buttonRow(
-                button(R.string.zepp_os_weather_refresh, v -> requestLocations()),
+                button(R.string.zepp_os_weather_list, v -> requestLocations()),
                 button(R.string.zepp_os_weather_update, v -> updateWeather())
         ));
         root.addView(buttonRow(
