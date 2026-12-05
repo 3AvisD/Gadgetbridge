@@ -37,6 +37,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -171,6 +172,9 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     private ZeppOsWifiFtpSession wifiFtpSession;
     private ExecutorService ftpExecutor;
+    private final ExecutorService consoleExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean grspInterpret = false;
+    private volatile boolean grspRawFull = false;
     private ZeppOsFtpMusicManager ftpMusicManager;
 
     // Services
@@ -298,6 +302,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     @Override
     public void dispose() {
+        consoleExecutor.shutdownNow();
         sleepAsAndroidSender.stopTracking();
         if (wifiFtpSession != null) {
             WifiSessionRegistry.unregister(gbDevice.getAddress(), wifiFtpSession);
@@ -345,6 +350,12 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     @Override
     public void onTestNewFunction(@Nullable Bundle options) {
+        if (options != null && options.containsKey("console_script")) {
+            final String script = options.getString("console_script", "");
+            consoleExecutor.execute(() -> runConsoleScript(script));
+            return;
+        }
+
         //final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("test new function");
         //configService.requestConfig(
         //        builder,
@@ -359,6 +370,214 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
         //        Collections.singletonList(ZeppOsConfigService.ConfigArg.WORKOUT_HEART_RATE_ZONES)
         //);
         //builder.queue();
+    }
+
+    private void runConsoleScript(final String script) {
+        short endpoint = 0;
+        boolean encrypted = false;
+        int defaultDelay = 300;
+        ZeppOsConsole.INSTANCE.append("-- script start " + new Date() + " --");
+        try {
+            for (final String rawLine : script.split("\n")) {
+                final String line = rawLine.trim();
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                final int separator = line.indexOf('=');
+                final String key;
+                final String value;
+                if (separator < 0) {
+                    key = line.toLowerCase(Locale.ROOT);
+                    value = "";
+                    if (!"grsp_desc".equals(key) && !"grsp_stop".equals(key)
+                            && !"grsp_scan".equals(key) && !"raw_sweep".equals(key)) {
+                        ZeppOsConsole.INSTANCE.append("! invalid line: " + line);
+                        continue;
+                    }
+                } else {
+                    key = line.substring(0, separator).trim().toLowerCase(Locale.ROOT);
+                    value = line.substring(separator + 1).trim();
+                }
+                switch (key) {
+                    case "endpoint":
+                        endpoint = (short) Integer.parseInt(value.replace("0x", ""), 16);
+                        ZeppOsConsole.INSTANCE.append("endpoint=0x" + String.format(Locale.ROOT, "%04x", endpoint & 0xffff));
+                        break;
+                    case "encrypted":
+                        encrypted = Boolean.parseBoolean(value);
+                        ZeppOsConsole.INSTANCE.append("encrypted=" + encrypted);
+                        break;
+                    case "delay":
+                        defaultDelay = Integer.parseInt(value);
+                        ZeppOsConsole.INSTANCE.append("delay=" + defaultDelay + "ms");
+                        break;
+                    case "wait":
+                        Thread.sleep(Integer.parseInt(value));
+                        break;
+                    case "interpret":
+                        grspInterpret = "grsp".equalsIgnoreCase(value);
+                        ZeppOsConsole.INSTANCE.append("interpret=" + (grspInterpret ? "grsp" : "off"));
+                        break;
+                    case "send":
+                    case "text": {
+                        final byte[] data = key.equals("text")
+                                ? value.getBytes(StandardCharsets.UTF_8)
+                                : GB.hexStringToByteArray(value.replaceAll("[^0-9a-fA-F]", ""));
+                        if (data.length == 0) {
+                            ZeppOsConsole.INSTANCE.append("! empty " + key);
+                            break;
+                        }
+                        sendConsolePayload(endpoint, encrypted, data, key.equals("text") ? value : null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    }
+                    case "grsp_desc":
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildGetDescription(), null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    case "grsp_set": {
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        final int odr = parseOptionalOdr(value);
+                        final int mask = ZeppOsGrspCodec.parseSensorMask(stripOdr(value));
+                        ZeppOsConsole.INSTANCE.append("grsp mask=0x" + String.format(Locale.ROOT, "%08x", mask)
+                                + " (" + ZeppOsGrspCodec.sensorMaskToString(mask) + ") odr=" + odr);
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildSetSensor(mask, odr), null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    }
+                    case "grsp_start": {
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        final int odr = parseOptionalOdr(value);
+                        final int mask = ZeppOsGrspCodec.parseSensorMask(stripOdr(value));
+                        ZeppOsConsole.INSTANCE.append("grsp mask=0x" + String.format(Locale.ROOT, "%08x", mask)
+                                + " (" + ZeppOsGrspCodec.sensorMaskToString(mask) + ") odr=" + odr);
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildSetSensor(mask, odr), null);
+                        Thread.sleep(defaultDelay);
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildStart(), null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    }
+                    case "grsp_sensor_cmd":
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildSensorCmd(Integer.decode(value)), null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    case "grsp_stop":
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildStop(), null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    case "find":
+                        final boolean find = "on".equalsIgnoreCase(value) || "true".equalsIgnoreCase(value);
+                        findDeviceService.onFindDevice(find);
+                        ZeppOsConsole.INSTANCE.append("find=" + find);
+                        break;
+                    case "raw_sensor":
+                        final boolean rawEnabled = "on".equalsIgnoreCase(value) || "true".equalsIgnoreCase(value);
+                        setRawSensor(rawEnabled);
+                        ZeppOsConsole.INSTANCE.append("raw_sensor=" + rawEnabled);
+                        break;
+                    case "raw_notify": {
+                        final boolean notify = "on".equalsIgnoreCase(value) || "true".equalsIgnoreCase(value);
+                        final ZeppOsTransactionBuilder notifyBuilder = createZeppOsTransactionBuilder("console raw notify");
+                        notifyBuilder.notify(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_DATA, notify);
+                        notifyBuilder.queue();
+                        ZeppOsConsole.INSTANCE.append("raw_notify=" + notify);
+                        break;
+                    }
+                    case "raw_full":
+                        grspRawFull = "on".equalsIgnoreCase(value) || "true".equalsIgnoreCase(value);
+                        ZeppOsConsole.INSTANCE.append("raw_full=" + grspRawFull);
+                        break;
+                    case "raw_write": {
+                        final byte[] raw = GB.hexStringToByteArray(value.replaceAll("[^0-9a-fA-F]", ""));
+                        if (raw.length == 0) {
+                            ZeppOsConsole.INSTANCE.append("! empty raw_write");
+                            break;
+                        }
+                        ZeppOsConsole.INSTANCE.append(consolePrefix() + "TX RAW  " + GB.hexdump(raw));
+                        final ZeppOsTransactionBuilder rawBuilder = createZeppOsTransactionBuilder("console raw write");
+                        rawBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, raw);
+                        rawBuilder.queue();
+                        Thread.sleep(defaultDelay);
+                        break;
+                    }
+                    case "raw_sweep": {
+                        final int[] variants = {0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x19, 0x3F, 0xFF};
+                        for (final int variant : variants) {
+                            ZeppOsConsole.INSTANCE.append("raw sweep start variant=0x" + String.format(Locale.ROOT, "%02x", variant));
+                            final ZeppOsTransactionBuilder stopBuilder = createZeppOsTransactionBuilder("console raw stop");
+                            stopBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, Huami2021Service.CMD_RAW_SENSOR_STOP);
+                            stopBuilder.queue();
+                            Thread.sleep(1000);
+                            final ZeppOsTransactionBuilder startBuilder = createZeppOsTransactionBuilder("console raw start");
+                            startBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, new byte[]{0x01, 0x03, (byte) variant});
+                            startBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, new byte[]{0x01, 0x03, 0x00, 0x00, 0x00, (byte) variant});
+                            startBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, new byte[]{0x02});
+                            startBuilder.queue();
+                            ZeppOsConsole.INSTANCE.append(consolePrefix() + "TX RAW  01 03 " + String.format(Locale.ROOT, "%02x", variant)
+                                    + " + 01 03 00 00 00 " + String.format(Locale.ROOT, "%02x", variant) + " + 02");
+                            Thread.sleep(2000);
+                        }
+                        ZeppOsConsole.INSTANCE.append("raw sweep done");
+                        break;
+                    }
+                    case "grsp_scan": {
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        for (int sensor = 0; sensor < 32; sensor++) {
+                            final int mask = 1 << sensor;
+                            ZeppOsConsole.INSTANCE.append("grsp scan sensor=" + sensor
+                                    + " mask=0x" + String.format(Locale.ROOT, "%08x", mask));
+                            sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildSetSensor(mask, 0), null);
+                            Thread.sleep(defaultDelay);
+                        }
+                        break;
+                    }
+                    default:
+                        ZeppOsConsole.INSTANCE.append("! unknown key: " + key);
+                }
+            }
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (final Exception e) {
+            ZeppOsConsole.INSTANCE.append("! error: " + e);
+        }
+        ZeppOsConsole.INSTANCE.append("-- script finished --");
+    }
+
+    private String consolePrefix() {
+        return "[" + getDevice().getAliasOrName() + "] ";
+    }
+
+    private void sendConsolePayload(final short endpoint, final boolean encrypted,
+                                    final byte[] data, @Nullable final String text) {
+        ZeppOsConsole.INSTANCE.append(consolePrefix() + String.format(Locale.ROOT,
+                "TX %04x  %s%s", endpoint & 0xffff, GB.hexdump(data),
+                text != null ? "  | " + text : ""));
+        final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("console command");
+        writeToChunked2021(builder, endpoint, data, encrypted);
+        builder.queue();
+    }
+
+    private static String stripOdr(final String value) {
+        final int index = value.toLowerCase(Locale.ROOT).indexOf("odr=");
+        if (index < 0) {
+            return value;
+        }
+        String result = value.substring(0, index).trim();
+        if (result.endsWith(",")) {
+            result = result.substring(0, result.length() - 1).trim();
+        }
+        return result;
+    }
+
+    private static int parseOptionalOdr(final String value) {
+        final int index = value.toLowerCase(Locale.ROOT).indexOf("odr=");
+        if (index < 0) {
+            return 0;
+        }
+        return Integer.decode(value.substring(index + 4).trim());
     }
 
     @Override
@@ -1053,6 +1272,26 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
     }
 
     private void handleRawSensorData(final byte[] value) {
+        if (grspRawFull) {
+            LOG.info("GRSP RAW {}", GB.hexdump(value));
+        }
+
+        if (grspInterpret) {
+            if (grspRawFull) {
+                ZeppOsConsole.INSTANCE.append(consolePrefix() + "RX RAW  " + GB.hexdump(value));
+            } else {
+                final int rawType = value.length > 0 ? value[0] & 0xff : -1;
+                final int preview = Math.min(value.length, 16);
+                final StringBuilder head = new StringBuilder();
+                for (int i = 0; i < preview; i++) {
+                    head.append(String.format(Locale.ROOT, "%02x ", value[i]));
+                }
+                ZeppOsConsole.INSTANCE.append(consolePrefix() + String.format(Locale.ROOT,
+                        "RX RAW type=0x%02x len=%d %s%s", rawType, value.length, head,
+                        value.length > preview ? "..." : ""));
+            }
+        }
+
         // The g values seem to vary between -4100 and 4100, so we scale them
         final float scaleFactor = 4100f;
         final float gravity = -9.81f;
@@ -1210,6 +1449,12 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
         if (payload == null || payload.length == 0) {
             LOG.warn("Empty or null payload for {}", String.format("0x%04x", type));
             return;
+        }
+
+        if (grspInterpret && type == ZeppOsGrspCodec.MODULE) {
+            ZeppOsConsole.INSTANCE.append(consolePrefix() + String.format(Locale.ROOT, "RX %04x  %s", type, ZeppOsGrspCodec.describe(payload)));
+        } else {
+            ZeppOsConsole.INSTANCE.append(consolePrefix() + String.format(Locale.ROOT, "RX %04x  %s", type, GB.hexdump(payload)));
         }
 
         final AbstractZeppOsService service = mServiceMap.get(type);
