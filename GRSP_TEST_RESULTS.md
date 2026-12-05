@@ -63,3 +63,15 @@ arrive.
 
 The console presets in this branch can be edited directly from the app, so the next
 capture can be tested without rebuilding.
+
+## Scope found (2026-12-04)
+
+- **GRSP description works**: `cmd 0x01` with a single-sensor mask returns
+  `02 01 <mask> <count> <field sizes...>`. A full scan of all 32 bits found
+  **21 supported sensors** and their field layouts. See `GRSP_SENSOR_MAP.md`.
+- **Legacy raw streaming works over BLE**: types `0x00` (accelerometer),
+  `0x01` (4-byte values, PPG-like) and `0x07` (timestamps).
+- **Raw sweep**: changing the `0x19` byte in the legacy start sequence did not
+  enable additional raw types; only the same three types appeared.
+- **Still missing**: the GRSP start command/payload and the notification path
+  used for GRSP samples. `0x02`–`0x05` did not respond with the tested payloads.

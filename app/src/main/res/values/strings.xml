@@ -6939,5 +6939,7 @@ The result is the average of all the measurements.</string>
     <string name="zepp_os_console_preset_probe">Probe</string>
     <string name="zepp_os_console_preset_raw">Raw sensor</string>
     <string name="zepp_os_console_preset_cmd">Cmd probe</string>
+    <string name="zepp_os_console_preset_scan">GRSP scan</string>
+    <string name="zepp_os_console_preset_sweep">Raw sweep</string>
     <string name="zepp_os_console_preset_stop">GRSP stop</string>
 </resources>

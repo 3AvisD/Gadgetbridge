@@ -107,6 +107,18 @@
                 android:text="@string/zepp_os_console_preset_cmd" />
 
             <Button
+                android:id="@+id/consolePresetScan"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_scan" />
+
+            <Button
+                android:id="@+id/consolePresetSweep"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_sweep" />
+
+            <Button
                 android:id="@+id/consolePresetStop"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

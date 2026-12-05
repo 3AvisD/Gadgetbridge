@@ -138,6 +138,17 @@ class ZeppOsCommandConsoleActivity : AbstractGBActivity() {
                     "wait=1000"
             )
         }
+        findViewById<Button>(R.id.consolePresetScan).setOnClickListener {
+            applyPreset("interpret=grsp\ngrsp_scan")
+        }
+        findViewById<Button>(R.id.consolePresetSweep).setOnClickListener {
+            applyPreset(
+                "interpret=grsp\n" +
+                    "raw_notify=on\n" +
+                    "raw_sweep\n" +
+                    "raw_notify=off"
+            )
+        }
         findViewById<Button>(R.id.consolePresetStop).setOnClickListener {
             applyPreset("interpret=grsp\ngrsp_stop")
         }

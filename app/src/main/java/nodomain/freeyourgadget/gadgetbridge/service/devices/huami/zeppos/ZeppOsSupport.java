@@ -174,6 +174,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
     private ExecutorService ftpExecutor;
     private final ExecutorService consoleExecutor = Executors.newSingleThreadExecutor();
     private volatile boolean grspInterpret = false;
+    private volatile boolean grspRawFull = false;
     private ZeppOsFtpMusicManager ftpMusicManager;
 
     // Services
@@ -388,7 +389,8 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                 if (separator < 0) {
                     key = line.toLowerCase(Locale.ROOT);
                     value = "";
-                    if (!"grsp_desc".equals(key) && !"grsp_stop".equals(key)) {
+                    if (!"grsp_desc".equals(key) && !"grsp_stop".equals(key)
+                            && !"grsp_scan".equals(key) && !"raw_sweep".equals(key)) {
                         ZeppOsConsole.INSTANCE.append("! invalid line: " + line);
                         continue;
                     }
@@ -471,6 +473,62 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                         setRawSensor(rawEnabled);
                         ZeppOsConsole.INSTANCE.append("raw_sensor=" + rawEnabled);
                         break;
+                    case "raw_notify": {
+                        final boolean notify = "on".equalsIgnoreCase(value) || "true".equalsIgnoreCase(value);
+                        final ZeppOsTransactionBuilder notifyBuilder = createZeppOsTransactionBuilder("console raw notify");
+                        notifyBuilder.notify(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_DATA, notify);
+                        notifyBuilder.queue();
+                        ZeppOsConsole.INSTANCE.append("raw_notify=" + notify);
+                        break;
+                    }
+                    case "raw_full":
+                        grspRawFull = "on".equalsIgnoreCase(value) || "true".equalsIgnoreCase(value);
+                        ZeppOsConsole.INSTANCE.append("raw_full=" + grspRawFull);
+                        break;
+                    case "raw_write": {
+                        final byte[] raw = GB.hexStringToByteArray(value.replaceAll("[^0-9a-fA-F]", ""));
+                        if (raw.length == 0) {
+                            ZeppOsConsole.INSTANCE.append("! empty raw_write");
+                            break;
+                        }
+                        ZeppOsConsole.INSTANCE.append("TX RAW  " + GB.hexdump(raw));
+                        final ZeppOsTransactionBuilder rawBuilder = createZeppOsTransactionBuilder("console raw write");
+                        rawBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, raw);
+                        rawBuilder.queue();
+                        Thread.sleep(defaultDelay);
+                        break;
+                    }
+                    case "raw_sweep": {
+                        final int[] variants = {0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x19, 0x3F, 0xFF};
+                        for (final int variant : variants) {
+                            ZeppOsConsole.INSTANCE.append("raw sweep start variant=0x" + String.format(Locale.ROOT, "%02x", variant));
+                            final ZeppOsTransactionBuilder stopBuilder = createZeppOsTransactionBuilder("console raw stop");
+                            stopBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, Huami2021Service.CMD_RAW_SENSOR_STOP);
+                            stopBuilder.queue();
+                            Thread.sleep(1000);
+                            final ZeppOsTransactionBuilder startBuilder = createZeppOsTransactionBuilder("console raw start");
+                            startBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, new byte[]{0x01, 0x03, (byte) variant});
+                            startBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, new byte[]{0x01, 0x03, 0x00, 0x00, 0x00, (byte) variant});
+                            startBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, new byte[]{0x02});
+                            startBuilder.queue();
+                            ZeppOsConsole.INSTANCE.append("TX RAW  01 03 " + String.format(Locale.ROOT, "%02x", variant)
+                                    + " + 01 03 00 00 00 " + String.format(Locale.ROOT, "%02x", variant) + " + 02");
+                            Thread.sleep(2000);
+                        }
+                        ZeppOsConsole.INSTANCE.append("raw sweep done");
+                        break;
+                    }
+                    case "grsp_scan": {
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        for (int sensor = 0; sensor < 32; sensor++) {
+                            final int mask = 1 << sensor;
+                            ZeppOsConsole.INSTANCE.append("grsp scan sensor=" + sensor
+                                    + " mask=0x" + String.format(Locale.ROOT, "%08x", mask));
+                            sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildSetSensor(mask, 0), null);
+                            Thread.sleep(defaultDelay);
+                        }
+                        break;
+                    }
                     default:
                         ZeppOsConsole.INSTANCE.append("! unknown key: " + key);
                 }
@@ -1199,7 +1257,19 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     private void handleRawSensorData(final byte[] value) {
         if (grspInterpret) {
-            ZeppOsConsole.INSTANCE.append("RX RAW  " + GB.hexdump(value));
+            if (grspRawFull) {
+                ZeppOsConsole.INSTANCE.append("RX RAW  " + GB.hexdump(value));
+            } else {
+                final int rawType = value.length > 0 ? value[0] & 0xff : -1;
+                final int preview = Math.min(value.length, 16);
+                final StringBuilder head = new StringBuilder();
+                for (int i = 0; i < preview; i++) {
+                    head.append(String.format(Locale.ROOT, "%02x ", value[i]));
+                }
+                ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT,
+                        "RX RAW type=0x%02x len=%d %s%s", rawType, value.length, head,
+                        value.length > preview ? "..." : ""));
+            }
         }
 
         // The g values seem to vary between -4100 and 4100, so we scale them
