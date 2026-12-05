@@ -348,11 +348,6 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     @Override
     public void onTestNewFunction(@Nullable Bundle options) {
-        if (options != null && options.getBoolean("hybrid_charge", false)) {
-            hybridChargeService.requestSync();
-            return;
-        }
-
         //final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("test new function");
         //configService.requestConfig(
         //        builder,
