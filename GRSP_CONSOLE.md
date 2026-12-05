@@ -1,0 +1,128 @@
+# GRSP sensor streaming console (test build)
+
+This branch adds a small **developer console** to Gadgetbridge for exploring the Zepp OS
+`GRSP` sensor streaming module (`0x25`) without recompiling for every attempt.
+
+> **Status: research / experimental.** The GRSP command numbers and payload layouts are
+> inferred from the watch firmware. They must be validated with a real BLE capture before
+> being used in a production feature. This build exists to make that validation fast.
+
+## How to open it
+
+1. Install the debug APK (`app-mainline-debug.apk`).
+2. Connect the watch.
+3. Device settings → **Developer** → **Zepp OS command console**.
+4. Edit the script in the text box and press **Run**. Responses appear in the log below.
+   The script stays in the editor, so you can change one line and run again without
+   rebuilding the APK.
+
+## Script syntax
+
+One directive per line:
+
+```text
+endpoint=0025        # channel/module id, hex
+encrypted=false      # try true if the watch does not answer
+delay=500            # ms between sends
+interpret=grsp       # pretty-print module 0x25 responses
+wait=1000            # sleep before the next line
+send=00              # raw hex payload
+text=hm:fs+ls+/      # raw UTF-8 payload
+grsp_desc            # GRSP get_sensor_description (cmd 0x00)
+grsp_set=barometer   # GRSP set_sensor (cmd 0x01)
+grsp_start=barometer # set_sensor + start_transfer (cmd 0x03)
+grsp_stop            # stop_transfer (cmd 0x04)
+grsp_sensor_cmd=1    # cmd 0x02 with a sensor command byte
+```
+
+`grsp_start` accepts a comma-separated list of sensor names, and an optional `odr=`:
+
+```text
+grsp_start=gsensor,gyroscope,magnetic,barometer,odr=1
+```
+
+The console automatically sets `endpoint=0025` for the `grsp_*` directives.
+
+## GRSP sensor types
+
+| Name | Type |
+|---|---:|
+| `gsensor` | 1 |
+| `gyroscope` | 2 |
+| `magnetic` | 3 |
+| `barometer` | 4 |
+| `spo2_3pd` | 6 |
+| `ppg_2pd` | 8 |
+| `ppg_3pd` | 10 |
+| `spo2_2pd` | 11 |
+| `ppg_8pd_2led` | 23 |
+| `ppg_5pd_2led` | 29 |
+
+The mask sent by `grsp_set`/`grsp_start` is `1 << sensor_type`, little-endian `u32`.
+
+## GRSP commands (inferred)
+
+| Command | Meaning |
+|---:|---|
+| `0x00` | get sensor description |
+| `0x01` | set sensor (`u32 mask` + `u8 odr`) |
+| `0x02` | sensor command (start/stop/poll?) |
+| `0x03` | start transfer |
+| `0x04` | stop transfer |
+| `0x05` | heartbeat/status |
+
+## Presets
+
+The buttons above the log fill the editor with:
+
+- **GRSP desc** — `cmd 0x00` only. Use this first: the response tells which sensors the
+  watch exposes and, hopefully, the sample sizes.
+- **Barometer** — description, then `set_sensor(barometer)` + start, wait 10 s, stop.
+- **Motion** — accelerometer + gyroscope + magnetometer.
+- **PPG/SpO2** — `ppg_2pd` + `spo2_2pd` (try other types if these are rejected).
+- **GRSP stop** — `cmd 0x04`.
+
+You can change `wait=10000` to a larger value to stream for longer.
+
+## What to record
+
+For each attempt, note:
+
+1. The exact script (endpoint, encrypted, mask, odr).
+2. Whether the watch replied at all.
+3. For `cmd 0x00`: the full hex response, and whether it looks like a sensor mask.
+4. For data frames: the first bytes, the length, and whether the length matches the
+   `sample_size` reported by `cmd 0x00`.
+5. Which sensors produce data and which are silent.
+
+A useful convention for the research issue:
+
+```text
+[OK]   endpoint=0025 cmd=00 -> 14 bytes: ...
+[OK]   barometer start     -> data frames every ~1 s: ...
+[FAIL] ppg_2pd start       -> no data / error ...
+```
+
+## Next steps (the two follow-up PRs)
+
+1. **Barometer**: a minimal `ZeppOsGrspService` that asks for the description, starts the
+   barometer, parses the sample, and exposes it as a barometer/altitude sample (or at least
+   logs it). Include the validated packet format and a test.
+2. **Continuous sensors**: a generic experimental service that can start/stop a selected
+   sensor mask and forward samples to a listener (CSV/log first, UI later). Include the
+   validated sample framing and the list of sensors tested per device/firmware.
+
+Both PRs should include the raw capture notes, the confirmed command/payload layout, and
+the limitations (BLE only, battery, sensor arbitration, raw data is not a health metric).
+
+## Build
+
+```bash
+./gradlew :app:assembleMainlineDebug
+```
+
+The APK is written to:
+
+```text
+app/build/outputs/apk/mainline/debug/app-mainline-debug.apk
+```

@@ -53,6 +53,49 @@
         android:textSize="12sp"
         android:text="endpoint=000e\nencrypted=false\ndelay=300\nsend=0b\nsend=05" />
 
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/consolePresetDesc"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_desc" />
+
+            <Button
+                android:id="@+id/consolePresetBarometer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_barometer" />
+
+            <Button
+                android:id="@+id/consolePresetMotion"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_motion" />
+
+            <Button
+                android:id="@+id/consolePresetPpg"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_ppg" />
+
+            <Button
+                android:id="@+id/consolePresetStop"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/zepp_os_console_preset_stop" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

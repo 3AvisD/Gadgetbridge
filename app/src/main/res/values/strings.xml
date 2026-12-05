@@ -6930,4 +6930,9 @@ The result is the average of all the measurements.</string>
     <string name="zepp_os_console_run">Run</string>
     <string name="zepp_os_console_clear">Clear</string>
     <string name="zepp_os_console_started">Script started; check the log</string>
+    <string name="zepp_os_console_preset_desc">GRSP desc</string>
+    <string name="zepp_os_console_preset_barometer">Barometer</string>
+    <string name="zepp_os_console_preset_motion">Motion</string>
+    <string name="zepp_os_console_preset_ppg">PPG/SpO2</string>
+    <string name="zepp_os_console_preset_stop">GRSP stop</string>
 </resources>

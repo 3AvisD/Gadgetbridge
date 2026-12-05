@@ -65,21 +65,58 @@ class ZeppOsCommandConsoleActivity : AbstractGBActivity() {
         log = findViewById(R.id.consoleLog)
         logScroll = findViewById(R.id.consoleLogScroll)
 
-        script.setText(
-            "endpoint=000e\n" +
-                "encrypted=false\n" +
-                "delay=300\n" +
-                "send=0b\n" +
-                "send=05"
-        )
+        applyPreset("interpret=grsp\ngrsp_desc")
 
         findViewById<Button>(R.id.consoleRun).setOnClickListener { runScript() }
         findViewById<Button>(R.id.consoleClear).setOnClickListener { ZeppOsConsole.clear() }
+        findViewById<Button>(R.id.consolePresetDesc).setOnClickListener {
+            applyPreset("interpret=grsp\ngrsp_desc")
+        }
+        findViewById<Button>(R.id.consolePresetBarometer).setOnClickListener {
+            applyPreset(
+                "interpret=grsp\n" +
+                    "grsp_desc\n" +
+                    "wait=1000\n" +
+                    "grsp_start=barometer\n" +
+                    "wait=10000\n" +
+                    "grsp_stop"
+            )
+        }
+        findViewById<Button>(R.id.consolePresetMotion).setOnClickListener {
+            applyPreset(
+                "interpret=grsp\n" +
+                    "grsp_desc\n" +
+                    "wait=1000\n" +
+                    "grsp_start=gsensor,gyroscope,magnetic\n" +
+                    "wait=10000\n" +
+                    "grsp_stop"
+            )
+        }
+        findViewById<Button>(R.id.consolePresetPpg).setOnClickListener {
+            applyPreset(
+                "interpret=grsp\n" +
+                    "grsp_desc\n" +
+                    "wait=1000\n" +
+                    "grsp_start=ppg_2pd,spo2_2pd\n" +
+                    "wait=10000\n" +
+                    "grsp_stop"
+            )
+        }
+        findViewById<Button>(R.id.consolePresetStop).setOnClickListener {
+            applyPreset("interpret=grsp\ngrsp_stop")
+        }
 
         ZeppOsConsole.output.observe(this) { text ->
             log.text = text
             logScroll.post { logScroll.fullScroll(ScrollView.FOCUS_DOWN) }
         }
+    }
+
+    private fun applyPreset(body: String) {
+        endpoint.setText("0025")
+        encrypted.isChecked = false
+        delay.setText("500")
+        script.setText(body)
     }
 
     private fun runScript() {

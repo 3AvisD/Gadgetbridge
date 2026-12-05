@@ -173,6 +173,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
     private ZeppOsWifiFtpSession wifiFtpSession;
     private ExecutorService ftpExecutor;
     private final ExecutorService consoleExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean grspInterpret = false;
     private ZeppOsFtpMusicManager ftpMusicManager;
 
     // Services
@@ -403,6 +404,10 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                     case "wait":
                         Thread.sleep(Integer.parseInt(value));
                         break;
+                    case "interpret":
+                        grspInterpret = "grsp".equalsIgnoreCase(value);
+                        ZeppOsConsole.INSTANCE.append("interpret=" + (grspInterpret ? "grsp" : "off"));
+                        break;
                     case "send":
                     case "text": {
                         final byte[] data = key.equals("text")
@@ -412,15 +417,47 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                             ZeppOsConsole.INSTANCE.append("! empty " + key);
                             break;
                         }
-                        ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT,
-                                "TX %04x  %s%s", endpoint & 0xffff, GB.hexdump(data),
-                                key.equals("text") ? "  | " + value : ""));
-                        final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("console command");
-                        writeToChunked2021(builder, endpoint, data, encrypted);
-                        builder.queue();
+                        sendConsolePayload(endpoint, encrypted, data, key.equals("text") ? value : null);
                         Thread.sleep(defaultDelay);
                         break;
                     }
+                    case "grsp_desc":
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildGetDescription(), null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    case "grsp_set": {
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        final int odr = parseOptionalOdr(value);
+                        final int mask = ZeppOsGrspCodec.parseSensorMask(stripOdr(value));
+                        ZeppOsConsole.INSTANCE.append("grsp mask=0x" + String.format(Locale.ROOT, "%08x", mask)
+                                + " (" + ZeppOsGrspCodec.sensorMaskToString(mask) + ") odr=" + odr);
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildSetSensor(mask, odr), null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    }
+                    case "grsp_start": {
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        final int odr = parseOptionalOdr(value);
+                        final int mask = ZeppOsGrspCodec.parseSensorMask(stripOdr(value));
+                        ZeppOsConsole.INSTANCE.append("grsp mask=0x" + String.format(Locale.ROOT, "%08x", mask)
+                                + " (" + ZeppOsGrspCodec.sensorMaskToString(mask) + ") odr=" + odr);
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildSetSensor(mask, odr), null);
+                        Thread.sleep(defaultDelay);
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildStart(), null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    }
+                    case "grsp_sensor_cmd":
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildSensorCmd(Integer.decode(value)), null);
+                        Thread.sleep(defaultDelay);
+                        break;
+                    case "grsp_stop":
+                        endpoint = ZeppOsGrspCodec.MODULE;
+                        sendConsolePayload(endpoint, encrypted, ZeppOsGrspCodec.buildStop(), null);
+                        Thread.sleep(defaultDelay);
+                        break;
                     default:
                         ZeppOsConsole.INSTANCE.append("! unknown key: " + key);
                 }
@@ -431,6 +468,29 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
             ZeppOsConsole.INSTANCE.append("! error: " + e);
         }
         ZeppOsConsole.INSTANCE.append("-- script finished --");
+    }
+
+    private void sendConsolePayload(final short endpoint, final boolean encrypted,
+                                    final byte[] data, @Nullable final String text) {
+        ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT,
+                "TX %04x  %s%s", endpoint & 0xffff, GB.hexdump(data),
+                text != null ? "  | " + text : ""));
+        final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("console command");
+        writeToChunked2021(builder, endpoint, data, encrypted);
+        builder.queue();
+    }
+
+    private static String stripOdr(final String value) {
+        final int index = value.toLowerCase(Locale.ROOT).indexOf("odr=");
+        return index < 0 ? value : value.substring(0, index).replace(",", "").trim();
+    }
+
+    private static int parseOptionalOdr(final String value) {
+        final int index = value.toLowerCase(Locale.ROOT).indexOf("odr=");
+        if (index < 0) {
+            return 0;
+        }
+        return Integer.decode(value.substring(index + 4).trim());
     }
 
     @Override
@@ -1284,7 +1344,11 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
             return;
         }
 
-        ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT, "RX %04x  %s", type, GB.hexdump(payload)));
+        if (grspInterpret && type == ZeppOsGrspCodec.MODULE) {
+            ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT, "RX %04x  %s", type, ZeppOsGrspCodec.describe(payload)));
+        } else {
+            ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT, "RX %04x  %s", type, GB.hexdump(payload)));
+        }
 
         final AbstractZeppOsService service = mServiceMap.get(type);
         if (service != null) {
