@@ -10,8 +10,8 @@ public class ZeppOsActivityTrack extends ActivityTrack {
     public final List<Lap> laps = new ArrayList<>();
     public final List<SwimmingInterval> swimmingIntervals = new ArrayList<>();
 
-    public void addStrengthSet(final int reps, final float weightKg) {
-        strengthSets.add(new StrengthSet(reps, weightKg));
+    public void addStrengthSet(final int actionType, final int reps, final float weightKg) {
+        strengthSets.add(new StrengthSet(actionType, reps, weightKg));
     }
 
     public void addLap(final int number,
@@ -63,7 +63,7 @@ public class ZeppOsActivityTrack extends ActivityTrack {
         return swimmingIntervals;
     }
 
-    public record StrengthSet(int reps, float weightKg) {
+    public record StrengthSet(int actionType, int reps, float weightKg) {
     }
 
     public record Lap(int number,

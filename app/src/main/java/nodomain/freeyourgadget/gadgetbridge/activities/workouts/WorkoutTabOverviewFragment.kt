@@ -120,6 +120,34 @@ class WorkoutTabOverviewFragment : Fragment(), WorkoutTabScreenshotProvider {
             addGroupHeader(ActivitySummaryEntries.SETS)
             addGroupContent(setsEntries)
         }
+
+        val muscleEntry = workout.data.get("internal_muscle_groups") as? ActivitySummarySimpleEntry
+        val muscles = muscleEntry
+            ?.value
+            ?.toString()
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            .orEmpty()
+        if (muscleEntry != null) {
+            val muscleStatus = (workout.data.get("internal_muscle_groups_status") as? ActivitySummarySimpleEntry)
+                ?.value
+                ?.toString()
+            binding.muscleContainer.visibility = View.VISIBLE
+            binding.muscleBody.setMuscles(muscles)
+            binding.muscleEmpty.visibility = if (muscles.isEmpty()) View.VISIBLE else View.GONE
+            binding.muscleEmpty.setText(
+                if (muscleStatus == "unmatched") {
+                    R.string.workout_muscles_unmatched
+                } else {
+                    R.string.workout_muscles_none
+                }
+            )
+        } else {
+            binding.muscleContainer.visibility = View.GONE
+        }
+
         updateGpsMap(workout)
     }
 
