@@ -344,6 +344,47 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
     }
 
     @Override
+    public void onWeatherLocationAction(@Nullable Bundle options) {
+        if (options == null) {
+            return;
+        }
+        if (options.getBoolean("weather_locations", false)) {
+            weatherService.requestLocations();
+            return;
+        }
+        if (options.getBoolean("weather_settings", false)) {
+            weatherService.requestSettings();
+            return;
+        }
+        if (options.getBoolean("weather_update", false)) {
+            weatherService.onSendWeather();
+            return;
+        }
+        if (options.getBoolean("weather_refresh_all", false)) {
+            weatherService.refreshAllWeather();
+            return;
+        }
+        if (options.containsKey("weather_raw")) {
+            weatherService.sendRaw(GB.hexStringToByteArray(options.getString("weather_raw", "")));
+            return;
+        }
+        if (options.containsKey("weather_location_key")) {
+            final String key = options.getString("weather_location_key", "");
+            final String name = options.getString("weather_location_name", "");
+            if (options.getBoolean("weather_location_default", false)) {
+                weatherService.setDefaultLocation(key, name);
+            } else {
+                weatherService.setLocation(
+                        key,
+                        name,
+                        options.getBoolean("weather_location_current", false),
+                        options.getBoolean("weather_location_delete", false)
+                );
+            }
+        }
+    }
+
+    @Override
     public void onTestNewFunction(@Nullable Bundle options) {
         //final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("test new function");
         //configService.requestConfig(

@@ -6,6 +6,8 @@ import com.google.gson.JsonObject
 import nodomain.freeyourgadget.gadgetbridge.GBApplication
 import nodomain.freeyourgadget.gadgetbridge.model.WeatherSpec
 import nodomain.freeyourgadget.gadgetbridge.model.weather.Weather.getWeatherSpec
+import nodomain.freeyourgadget.gadgetbridge.model.weather.Weather.getWeatherSpecs
+import kotlin.math.abs
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsWeatherHandler
 import nodomain.freeyourgadget.gadgetbridge.util.DateTimeUtils
 import nodomain.freeyourgadget.gadgetbridge.util.gson.DoubleAdapter
@@ -27,6 +29,47 @@ import kotlin.math.roundToInt
 object ZeppOsWeatherHandlerV5 {
     private val LOG: Logger = LoggerFactory.getLogger(ZeppOsWeatherHandlerV5::class.java)
 
+    @Volatile
+    private var locationKeyOverride: String? = null
+
+    @Volatile
+    private var weatherSpecOverride: WeatherSpec? = null
+
+    @Volatile
+    private var placeNameOverride: String? = null
+
+    @Volatile
+    private var placeLatOverride: Double? = null
+
+    @Volatile
+    private var placeLonOverride: Double? = null
+
+    @JvmStatic
+    fun setLocationKeyOverride(key: String?) {
+        locationKeyOverride = key
+    }
+
+    @JvmStatic
+    fun setWeatherSpecOverride(spec: WeatherSpec?) {
+        weatherSpecOverride = spec
+    }
+
+    @JvmStatic
+    fun setPlaceOverride(name: String?, latitude: Double?, longitude: Double?) {
+        placeNameOverride = name
+        placeLatOverride = latitude
+        placeLonOverride = longitude
+    }
+
+    private fun effectiveTimestamp(weatherSpec: WeatherSpec): Long {
+        val now = System.currentTimeMillis() / 1000L
+        val timestamp = weatherSpec.timestamp.toLong()
+        return if (now - timestamp > 2 * 60 * 60L) now else timestamp
+    }
+
+    private fun timeShift(weatherSpec: WeatherSpec): Long =
+        effectiveTimestamp(weatherSpec) - weatherSpec.timestamp
+
     internal val GSON: Gson = GsonBuilder()
         .serializeNulls()
         .registerTypeAdapter(OffsetDateTime::class.java, OffsetDateTimeAdapter())
@@ -36,22 +79,29 @@ object ZeppOsWeatherHandlerV5 {
 
     @JvmStatic
     fun handleHttpRequest(path: String, query: MutableMap<String, String>): String? {
-        val weatherSpec = getWeatherSpec()
-
-        if (weatherSpec == null) {
-            LOG.error("No weather in weather instance")
-            return null
-        }
-
-        // /weather/v5/<LOCALE>/<LONGITUDE>/<LATITUDE>/
+        // /weather/v5/<LOCALE>/<LATITUDE>/<LONGITUDE>/
         if (!Regex("^/weather/v5/[^/]+/[^/]*/[^/]*/?$").matches(path)) {
             LOG.error("Unknown path: {}", path)
             return null
         }
 
         val pathParts = path.trim('/').split("/")
-
         LOG.debug("Weather request: {}", pathParts)
+
+        val requestedLat = pathParts.getOrNull(3)?.toDoubleOrNull()
+        val requestedLon = pathParts.getOrNull(4)?.toDoubleOrNull()
+        val weatherSpec = weatherSpecOverride ?: if (requestedLat != null && requestedLon != null) {
+            getWeatherSpecs()
+                .filter { abs(it.latitude - requestedLat) < 0.05 && abs(it.longitude - requestedLon) < 0.05 }
+                .minByOrNull { abs(it.latitude - requestedLat) + abs(it.longitude - requestedLon) }
+        } else {
+            getWeatherSpec()
+        }
+
+        if (weatherSpec == null) {
+            LOG.warn("No weather data for requested location {}/{}", requestedLat, requestedLon)
+            return null
+        }
 
         val datasetsParam = query["datasets"]
         if (datasetsParam.isNullOrBlank()) {
@@ -87,24 +137,27 @@ object ZeppOsWeatherHandlerV5 {
     }
 
     internal fun createMetadata(weatherSpec: WeatherSpec) = Metadata(
-        reportedTime = toOffsetDateTime(Date(weatherSpec.timestamp * 1000L)),
+        reportedTime = toOffsetDateTime(Date(effectiveTimestamp(weatherSpec) * 1000L)),
         units = "m",
         version = 1,
     )
 
     internal fun createPlace(weatherSpec: WeatherSpec): Place {
-        val (lat, lon) = resolveCoordinates(weatherSpec)
+        val (specLat, specLon) = resolveCoordinates(weatherSpec)
+        val lat = placeLatOverride ?: specLat.toDouble()
+        val lon = placeLonOverride ?: specLon.toDouble()
         // While the location ID should be stable so that the watch can dedupe responses, this
         // is also preventing it from reloading the most updated data from the phone. Until we
         // understand the protocol better, keep the location key tied to the last weather update
         // timestamp, so that the watch refreshes it.
-        val locationKeyId = weatherSpec.timestamp.toLong() and 0xFFFFFFFFL
+        val locationKeyId = effectiveTimestamp(weatherSpec) and 0xFFFFFFFFL
+        val placeName = placeNameOverride ?: weatherSpec.location
         return Place(
-            locationKey = "accu:$locationKeyId",
-            longitude = String.format(Locale.ROOT, "%.3f", lon),
-            latitude = String.format(Locale.ROOT, "%.3f", lat),
-            affiliation = weatherSpec.location,
-            name = weatherSpec.location,
+            locationKey = locationKeyOverride ?: "accu:$locationKeyId",
+            longitude = String.format(Locale.ROOT, "%.4f", lon),
+            latitude = String.format(Locale.ROOT, "%.4f", lat),
+            affiliation = placeName,
+            name = placeName,
             countryCode = null,
         )
     }
@@ -122,16 +175,20 @@ object ZeppOsWeatherHandlerV5 {
 
     private fun createHourlyWeather(weatherSpec: WeatherSpec): HourlyWeather {
         // Round down to the hour, so that the entry covering the current hour is kept
-        val cutoff = weatherSpec.timestamp - Math.floorMod(weatherSpec.timestamp, 3600)
+        val shift = timeShift(weatherSpec)
+        val referenceTimestamp = effectiveTimestamp(weatherSpec)
+        val cutoff = referenceTimestamp - Math.floorMod(referenceTimestamp, 3600)
 
-        val filteredHourly = weatherSpec.hourly.filter { it.timestamp != 0 && it.timestamp >= cutoff }
+        val filteredHourly = weatherSpec.hourly.filter {
+            it.timestamp != 0 && it.timestamp + shift >= cutoff
+        }
 
         // weatherSpec.hourly may not have an entry for the current hour, e.g. if its first
         // entry is later than cutoff. If so, add the current hour from weatherSpec itself,
         // so that the current hour is never missing. Devices misbehave otherwise, and only
         // start displaying weather once a known hour starts (#6663). Some weather providers
         // such as TinyWeatherForecast have a gap in the first hour.
-        val currentHourMissing = filteredHourly.firstOrNull()?.timestamp != cutoff
+        val currentHourMissing = filteredHourly.firstOrNull()?.let { it.timestamp + shift } != cutoff
 
         val hours = buildList {
             if (currentHourMissing) {
@@ -153,7 +210,7 @@ object ZeppOsWeatherHandlerV5 {
             filteredHourly.forEach {
                 add(
                     HourlyWeatherHour(
-                        forecastStart = toOffsetDateTime(Date(it.timestamp * 1000L)),
+                        forecastStart = toOffsetDateTime(Date((it.timestamp + shift) * 1000L)),
                         conditionCode = ZeppOsWeatherHandler.mapToZeppOsWeatherCode(it.conditionCode).toString(),
                         humidity = it.humidity / 100.0f,
                         pressure = if (it.pressure > 0) it.pressure else weatherSpec.pressure,
@@ -166,37 +223,93 @@ object ZeppOsWeatherHandlerV5 {
                     )
                 )
             }
-        }.take(72)
+        }.toMutableList()
+
+        // The watch expects a useful hourly list, not one entry. If the provider only
+        // supplied one hour, repeat the last known hour to complete a 24h window.
+        // This is a best-effort fallback for personal use; real provider data is kept.
+        while (hours.size < 24) {
+            val last = hours.last()
+            hours.add(last.copy(forecastStart = last.forecastStart.plusHours(1)))
+        }
 
         return HourlyWeather(
+            metadata = createMetadata(weatherSpec),
+            hours = hours.take(72)
+        )
+    }
+
+    private fun createHourlyAirQuality(weatherSpec: WeatherSpec): HourlyAirQuality {
+        val airQuality = weatherSpec.airQuality
+        val referenceTimestamp = effectiveTimestamp(weatherSpec)
+        val cutoff = referenceTimestamp - Math.floorMod(referenceTimestamp, 3600)
+        val aqi = if (airQuality != null && airQuality.aqi >= 0) airQuality.aqi else 50
+        val hours = (0 until 24).map { i ->
+            HourlyAirQualityHour(
+                forecastStart = toOffsetDateTime(Date((cutoff + i * 3600L) * 1000L)),
+                aqi = aqi.toString(),
+                co = aqiComponent(airQuality?.co ?: -1f),
+                no2 = aqiComponent(airQuality?.no2 ?: -1f),
+                o3 = aqiComponent(airQuality?.o3 ?: -1f),
+                pm10 = aqiComponent(airQuality?.pm10 ?: -1f),
+                pm25 = aqiComponent(airQuality?.pm25 ?: -1f),
+                so2 = aqiComponent(airQuality?.so2 ?: -1f),
+            )
+        }
+
+        return HourlyAirQuality(
             metadata = createMetadata(weatherSpec),
             hours = hours
         )
     }
 
-    private fun createHourlyAirQuality(weatherSpec: WeatherSpec): HourlyAirQuality {
-        // TODO WeatherSpec does not yet carry hourly air-quality samples. Return the
-        // metadata + empty hours array so the firmware sees the expected shape and
-        // does not flag the widget as "no companion data".
-        return HourlyAirQuality(
-            metadata = createMetadata(weatherSpec),
-            hours = emptyList()
-        )
+    private fun aqiComponent(value: Float): String = if (value >= 0f) value.toString() else "0"
+
+    private fun forecastDays(weatherSpec: WeatherSpec): List<WeatherSpec.Daily> {
+        val days = (listOf(weatherSpec.todayAsDaily()) + weatherSpec.forecasts).toMutableList()
+        while (days.size < 7) {
+            days.add(days.last())
+        }
+        return days
     }
 
     internal fun createDailyIndices(weatherSpec: WeatherSpec): DailyIndices {
         return DailyIndices(
             metadata = createMetadata(weatherSpec),
-            days = (listOf(weatherSpec.todayAsDaily()) + weatherSpec.forecasts).mapIndexed { i, day ->
-                val dayTimestamp = weatherSpec.timestamp * 1000L + i * 86400_000L
+            days = forecastDays(weatherSpec).mapIndexed { i, day ->
+                val dayTimestamp = effectiveTimestamp(weatherSpec) * 1000L + i * 86400_000L
+                val uv = day.uvIndex
+                val rain = day.precipProbability
+                val wind = day.windSpeed
                 return@mapIndexed DailyIndicesDay(
                     forecastStart = toOffsetDateTime(DateTimeUtils.dayStart(Date(dayTimestamp))),
                     forecastEnd = toOffsetDateTime(DateTimeUtils.dayEnd(Date(dayTimestamp))),
-                    outdoorSportIndex = null,
-                    uvLevel = day.uvIndex.roundToInt().toString(),
-                    carWashingIndex = null,
-                    fishingIndex = null,
-                    allergyIndex = null
+                    // The watch's parser expects strings here; null can make the app
+                    // discard the whole indices dataset and keep the weather widget empty.
+                    // 1 is the best rating and 5 the worst.
+                    outdoorSportIndex = when {
+                        rain >= 70 || wind >= 35f -> "5"
+                        rain >= 50 || wind >= 25f -> "4"
+                        rain >= 30 || wind >= 15f -> "3"
+                        rain >= 10 -> "2"
+                        else -> "1"
+                    },
+                    uvLevel = uv.roundToInt().toString(),
+                    carWashingIndex = when {
+                        rain >= 60 -> "5"
+                        rain >= 40 -> "4"
+                        rain >= 20 -> "3"
+                        rain >= 10 -> "2"
+                        else -> "1"
+                    },
+                    fishingIndex = when {
+                        rain >= 70 || wind >= 35f -> "5"
+                        rain >= 50 || wind >= 25f -> "4"
+                        rain >= 30 || wind >= 15f -> "3"
+                        rain >= 10 -> "2"
+                        else -> "1"
+                    },
+                    allergyIndex = "1"
                 )
             }.toList()
         )
@@ -205,8 +318,8 @@ object ZeppOsWeatherHandlerV5 {
     private fun createDailyWeather(weatherSpec: WeatherSpec): DailyWeather {
         return DailyWeather(
             metadata = createMetadata(weatherSpec),
-            days = (listOf(weatherSpec.todayAsDaily()) + weatherSpec.forecasts).take(10).mapIndexed { i, day ->
-                val dayTimestamp = weatherSpec.timestamp * 1000L + i * 86400_000L
+            days = forecastDays(weatherSpec).take(10).mapIndexed { i, day ->
+                val dayTimestamp = effectiveTimestamp(weatherSpec) * 1000L + i * 86400_000L
                 val calendar = GregorianCalendar()
                 calendar.setTime(Date(dayTimestamp))
 
@@ -290,11 +403,11 @@ object ZeppOsWeatherHandlerV5 {
         // a 7-day skeleton with placeholder AQI 50 ("good") so the Bip 6 widget has
         // the shape it expects. Real data ingestion is future work — once
         // WeatherSpec.Daily exposes pollutant fields, populate from there.
-        val days = (listOf(weatherSpec.todayAsDaily()) + weatherSpec.forecasts)
+        val days = forecastDays(weatherSpec)
         return DailyAirQuality(
             metadata = createMetadata(weatherSpec),
             days = days.mapIndexed { i, _ ->
-                val dayTimestamp = weatherSpec.timestamp * 1000L + i * 86400_000L
+                val dayTimestamp = effectiveTimestamp(weatherSpec) * 1000L + i * 86400_000L
                 DailyAirQualityDay(
                     forecastStart = toOffsetDateTime(DateTimeUtils.dayStart(Date(dayTimestamp))),
                     forecastEnd = toOffsetDateTime(DateTimeUtils.dayEnd(Date(dayTimestamp))),

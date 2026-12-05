@@ -534,6 +534,13 @@ public class GBDeviceService implements DeviceService {
         invokeService(intent);
     }
 
+    @Override
+    public void onWeatherLocationAction(@Nullable Bundle options) {
+        Intent intent = createIntent().setAction(ACTION_WEATHER_LOCATION_ACTION);
+        intent.putExtra(EXTRA_OPTIONS, options);
+        invokeService(intent);
+    }
+
     /**
      * Returns contact DisplayName by call number
      *

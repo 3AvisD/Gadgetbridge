@@ -335,6 +335,11 @@ public class DeviceActionHandler {
                 deviceSupport.onSendWeather();
                 break;
             }
+            case ACTION_WEATHER_LOCATION_ACTION: {
+                final Bundle options = intentCopy.getBundleExtra(EXTRA_OPTIONS);
+                deviceSupport.onWeatherLocationAction(options);
+                break;
+            }
             case ACTION_SET_LED_COLOR:
                 final int color = intentCopy.getIntExtra(EXTRA_LED_COLOR, 0);
                 deviceSupport.onSetLedColor(color);
