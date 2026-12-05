@@ -56,7 +56,7 @@ Read it as:
 |---|---|
 | `02` | response to command `0x01` |
 | `01` | status (success) |
-| `10 00 00 00` | requested sensor mask, little-endian (`0x00000010`) |
+| `10 00 00 00` | returned sensor mask, little-endian (`0x00000010`) |
 | `03` | number of fields in the sample |
 | `03 03 03` | size in bytes of each field |
 
@@ -69,7 +69,11 @@ Other examples:
 | `01 00 00 00 00 00` | `02 03` | empty mask: status 3, no sensors |
 | `01 01 00 00 00 00` | `02 01 01 00 00 00 03 03 03 03` | sensor 0: 3 × 3 bytes |
 | `01 10 00 00 00 00` | `02 01 10 00 00 00 03 03 03 03` | sensor 4: 3 × 3 bytes |
-| `01 FF FF FF FF 00` | `02 01 5F 81 F9 FF` + table | all supported sensors: supported mask + table |
+| `01 FF FF FF FF 00` | `02 01 5F 81 F9 FF` + table | all-sensors request: returned mask + table |
+
+> Note: the all-sensors response returns `0xFFF9815F`, which has bit 23 set, but the
+> individual probe for sensor 23 returned `02 01 00 00 00 00` (no data). The meaning of
+> the returned mask for unsupported bits still needs confirmation.
 
 An unsupported sensor bit returns:
 
@@ -108,6 +112,9 @@ Scanning all 32 bits with `0x01` found 21 supported sensors:
 | 31 | `0x80000000` | 16 | 16 × 5 |
 
 Unsupported IDs on this firmware: `5, 7, 9, 10, 11, 12, 13, 14, 17, 18, 23`.
+Sensor 23 is listed as unsupported because its individual probe returned no data, even
+though the all-sensors response mask sets its bit; that discrepancy still needs
+confirmation.
 
 The 3 × 3-byte entries are consistent with 3-axis sensors. The groups of 4, 6 and 16
 5-byte fields are consistent with multi-photodiode PPG sensors.
@@ -139,8 +146,9 @@ vibration first makes it start reliably.
   start a stream with the tested payloads.
 - The barometer is described (sensor 4, 3 × 3 bytes) but has not been streamed yet.
 - Opening the watch's barometer app did not produce additional raw or GRSP data.
-- Raw samples are not health metrics; sleep, stress, HRV, BioCharge, etc. are not
-  derived from them.
+- Raw samples are not finished health metrics; Gadgetbridge does not derive sleep,
+  stress, HRV, BioCharge, etc. from them. Accelerometer samples can still be forwarded
+  to `SleepAsAndroidSender` for Sleep as Android when that integration is active.
 - The tests were done over BLE; BT Classic was not validated for raw notifications.
 
 ## Next steps
