@@ -344,28 +344,31 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
     }
 
     @Override
-    public void onTestNewFunction(@Nullable Bundle options) {
-        if (options != null && options.getBoolean("weather_locations", false)) {
+    public void onWeatherLocationAction(@Nullable Bundle options) {
+        if (options == null) {
+            return;
+        }
+        if (options.getBoolean("weather_locations", false)) {
             weatherService.requestLocations();
             return;
         }
-        if (options != null && options.getBoolean("weather_settings", false)) {
+        if (options.getBoolean("weather_settings", false)) {
             weatherService.requestSettings();
             return;
         }
-        if (options != null && options.getBoolean("weather_update", false)) {
+        if (options.getBoolean("weather_update", false)) {
             weatherService.onSendWeather();
             return;
         }
-        if (options != null && options.getBoolean("weather_refresh_all", false)) {
+        if (options.getBoolean("weather_refresh_all", false)) {
             weatherService.refreshAllWeather();
             return;
         }
-        if (options != null && options.containsKey("weather_raw")) {
+        if (options.containsKey("weather_raw")) {
             weatherService.sendRaw(GB.hexStringToByteArray(options.getString("weather_raw", "")));
             return;
         }
-        if (options != null && options.containsKey("weather_location_key")) {
+        if (options.containsKey("weather_location_key")) {
             final String key = options.getString("weather_location_key", "");
             final String name = options.getString("weather_location_name", "");
             if (options.getBoolean("weather_location_default", false)) {
@@ -378,9 +381,11 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                         options.getBoolean("weather_location_delete", false)
                 );
             }
-            return;
         }
+    }
 
+    @Override
+    public void onTestNewFunction(@Nullable Bundle options) {
         //final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("test new function");
         //configService.requestConfig(
         //        builder,

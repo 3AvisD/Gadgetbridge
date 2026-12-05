@@ -164,13 +164,13 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
     private void requestLocations() {
         final Bundle options = new Bundle();
         options.putBoolean("weather_locations", true);
-        GBApplication.deviceService(device).onTestNewFunction(options);
+        GBApplication.deviceService(device).onWeatherLocationAction(options);
     }
 
     private void updateWeather() {
         final Bundle options = new Bundle();
         options.putBoolean("weather_refresh_all", true);
-        GBApplication.deviceService(device).onTestNewFunction(options);
+        GBApplication.deviceService(device).onWeatherLocationAction(options);
         Toast.makeText(this, R.string.zepp_os_weather_update_sent, Toast.LENGTH_SHORT).show();
     }
 
@@ -184,7 +184,7 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     final Bundle options = locationOptions(location);
                     options.putBoolean("weather_location_delete", true);
-                    GBApplication.deviceService(device).onTestNewFunction(options);
+                    GBApplication.deviceService(device).onWeatherLocationAction(options);
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
@@ -197,7 +197,7 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
         }
         final Bundle options = locationOptions(location);
         options.putBoolean("weather_location_current", true);
-        GBApplication.deviceService(device).onTestNewFunction(options);
+        GBApplication.deviceService(device).onWeatherLocationAction(options);
     }
 
     private void setSelectedDefault() {
@@ -207,7 +207,7 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
         }
         final Bundle options = locationOptions(location);
         options.putBoolean("weather_location_default", true);
-        GBApplication.deviceService(device).onTestNewFunction(options);
+        GBApplication.deviceService(device).onWeatherLocationAction(options);
     }
 
     private Bundle locationOptions(final Location location) {
@@ -251,7 +251,7 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
                     options.putString("weather_location_key", locationKey);
                     options.putString("weather_location_name", locationName);
                     options.putBoolean("weather_location_current", true);
-                    GBApplication.deviceService(device).onTestNewFunction(options);
+                    GBApplication.deviceService(device).onWeatherLocationAction(options);
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();

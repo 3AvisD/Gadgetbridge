@@ -549,6 +549,14 @@ public class ServiceDeviceSupport implements DeviceSupport {
     }
 
     @Override
+    public void onWeatherLocationAction(@Nullable Bundle options) {
+        if (checkBusy("weather location action")) {
+            return;
+        }
+        delegate.onWeatherLocationAction(options);
+    }
+
+    @Override
     public void onSetFmFrequency(float frequency) {
         if (checkBusy("set frequency event")) {
             return;

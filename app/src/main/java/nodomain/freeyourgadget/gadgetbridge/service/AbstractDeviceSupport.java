@@ -674,6 +674,11 @@ public abstract class AbstractDeviceSupport implements DeviceSupport {
 
     }
 
+    @Override
+    public void onWeatherLocationAction(@Nullable Bundle options) {
+
+    }
+
     /**
      * For testing new features, this method can be overridden and
      * implemented by the device support class.
