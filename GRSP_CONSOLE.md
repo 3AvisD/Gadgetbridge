@@ -24,18 +24,30 @@ companion documentation PR **#7533** (`docs/zepp-os-grsp-sensor-streaming.md`).
 One directive per line:
 
 ```text
-endpoint=0025        # channel/module id, hex
-encrypted=false      # try true if the watch does not answer
-delay=500            # ms between sends
-interpret=grsp       # pretty-print module 0x25 responses
-wait=1000            # sleep before the next line
-send=00              # raw hex payload
-text=hm:fs+ls+/      # raw UTF-8 payload
-grsp_desc            # cmd 0x01 + all-sensor mask: returns the sensor table
-grsp_set=barometer   # cmd 0x01 + sensor mask: returns the description for that mask
-grsp_start=barometer # cmd 0x01 + mask, then cmd 0x03 (start sequence not confirmed)
-grsp_stop            # cmd 0x04 (stop, not confirmed)
-grsp_sensor_cmd=1    # cmd 0x02 with a sensor command byte
+# channel/module id, hex
+endpoint=0025
+# try true if the watch does not answer
+encrypted=false
+# ms between sends
+delay=500
+# pretty-print module 0x25 responses
+interpret=grsp
+# sleep before the next line
+wait=1000
+# raw hex payload
+send=00
+# raw UTF-8 payload
+text=hm:fs+ls+/
+# cmd 0x01 + all-sensor mask: returns the sensor table
+grsp_desc
+# cmd 0x01 + sensor mask: returns the description for that mask
+grsp_set=barometer
+# cmd 0x01 + mask, then cmd 0x03 (start sequence not confirmed)
+grsp_start=barometer
+# cmd 0x04 (stop, not confirmed)
+grsp_stop
+# cmd 0x02 with a sensor command byte
+grsp_sensor_cmd=1
 ```
 
 `grsp_start` accepts a comma-separated list of sensor names, and an optional `odr=`:
@@ -67,19 +79,19 @@ The mask sent by `grsp_set`/`grsp_start` is `1 << sensor_type`, little-endian `u
 
 | Command | Meaning |
 |---:|---|
-| `0x00` | get sensor description |
-| `0x01` | set sensor (`u32 mask` + `u8 odr`) |
-| `0x02` | sensor command (start/stop/poll?) |
-| `0x03` | start transfer |
-| `0x04` | stop transfer |
-| `0x05` | heartbeat/status |
+| `0x00` | no response on the tested firmware |
+| `0x01` | sensor description (`u32 mask` + `u8 odr`) |
+| `0x02` | sensor command (start/stop/poll?) — not confirmed |
+| `0x03` | start transfer — not confirmed |
+| `0x04` | stop transfer — not confirmed |
+| `0x05` | heartbeat/status — no response |
 
 ## Presets
 
 The buttons above the log fill the editor with:
 
-- **GRSP desc** — `cmd 0x00` only. Use this first: the response tells which sensors the
-  watch exposes and, hopefully, the sample sizes.
+- **GRSP desc** — sends `cmd 0x01` with the all-sensor mask (`01 ff ff ff ff 00`).
+  Use this first: the response tells which sensors the watch exposes and the field sizes.
 - **Barometer** — description, then `set_sensor(barometer)` + start, wait 10 s, stop.
 - **Motion** — accelerometer + gyroscope + magnetometer.
 - **PPG/SpO2** — `ppg_2pd` + `spo2_2pd` (try other types if these are rejected).

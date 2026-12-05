@@ -16,6 +16,8 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>. */
 package nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos
 
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 
@@ -24,9 +26,19 @@ import androidx.lifecycle.MutableLiveData
  */
 object ZeppOsConsole {
     private const val MAX_LENGTH = 200_000
+    private const val REFRESH_MS = 100L
 
     private val buffer = StringBuilder()
     private val log = MutableLiveData("")
+    private val handler = Handler(Looper.getMainLooper())
+    private var publishScheduled = false
+
+    private val publish = Runnable {
+        synchronized(this) {
+            publishScheduled = false
+            log.value = buffer.toString()
+        }
+    }
 
     val output: LiveData<String> get() = log
 
@@ -36,12 +48,17 @@ object ZeppOsConsole {
             buffer.delete(0, buffer.length - MAX_LENGTH / 2)
         }
         buffer.append(line).append('\n')
-        log.postValue(buffer.toString())
+        if (!publishScheduled) {
+            publishScheduled = true
+            handler.postDelayed(publish, REFRESH_MS)
+        }
     }
 
     @Synchronized
     fun clear() {
         buffer.setLength(0)
-        log.postValue("")
+        handler.removeCallbacks(publish)
+        publishScheduled = false
+        log.value = ""
     }
 }

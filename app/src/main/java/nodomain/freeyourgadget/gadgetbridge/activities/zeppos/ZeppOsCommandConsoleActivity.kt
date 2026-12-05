@@ -155,7 +155,7 @@ class ZeppOsCommandConsoleActivity : AbstractGBActivity() {
 
         ZeppOsConsole.output.observe(this) { text ->
             log.text = text
-            logScroll.post { logScroll.fullScroll(ScrollView.FOCUS_DOWN) }
+            logScroll.post { logScroll.smoothScrollTo(0, log.height) }
         }
     }
 

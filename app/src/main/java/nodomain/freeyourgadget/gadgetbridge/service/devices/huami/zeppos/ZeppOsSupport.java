@@ -496,7 +496,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                             ZeppOsConsole.INSTANCE.append("! empty raw_write");
                             break;
                         }
-                        ZeppOsConsole.INSTANCE.append("TX RAW  " + GB.hexdump(raw));
+                        ZeppOsConsole.INSTANCE.append(consolePrefix() + "TX RAW  " + GB.hexdump(raw));
                         final ZeppOsTransactionBuilder rawBuilder = createZeppOsTransactionBuilder("console raw write");
                         rawBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, raw);
                         rawBuilder.queue();
@@ -516,7 +516,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                             startBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, new byte[]{0x01, 0x03, 0x00, 0x00, 0x00, (byte) variant});
                             startBuilder.write(HuamiService.UUID_CHARACTERISTIC_RAW_SENSOR_CONTROL, new byte[]{0x02});
                             startBuilder.queue();
-                            ZeppOsConsole.INSTANCE.append("TX RAW  01 03 " + String.format(Locale.ROOT, "%02x", variant)
+                            ZeppOsConsole.INSTANCE.append(consolePrefix() + "TX RAW  01 03 " + String.format(Locale.ROOT, "%02x", variant)
                                     + " + 01 03 00 00 00 " + String.format(Locale.ROOT, "%02x", variant) + " + 02");
                             Thread.sleep(2000);
                         }
@@ -546,9 +546,13 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
         ZeppOsConsole.INSTANCE.append("-- script finished --");
     }
 
+    private String consolePrefix() {
+        return "[" + getDevice().getAliasOrName() + "] ";
+    }
+
     private void sendConsolePayload(final short endpoint, final boolean encrypted,
                                     final byte[] data, @Nullable final String text) {
-        ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT,
+        ZeppOsConsole.INSTANCE.append(consolePrefix() + String.format(Locale.ROOT,
                 "TX %04x  %s%s", endpoint & 0xffff, GB.hexdump(data),
                 text != null ? "  | " + text : ""));
         final ZeppOsTransactionBuilder builder = createZeppOsTransactionBuilder("console command");
@@ -558,7 +562,14 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
     private static String stripOdr(final String value) {
         final int index = value.toLowerCase(Locale.ROOT).indexOf("odr=");
-        return index < 0 ? value : value.substring(0, index).replace(",", "").trim();
+        if (index < 0) {
+            return value;
+        }
+        String result = value.substring(0, index).trim();
+        if (result.endsWith(",")) {
+            result = result.substring(0, result.length() - 1).trim();
+        }
+        return result;
     }
 
     private static int parseOptionalOdr(final String value) {
@@ -1267,7 +1278,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
 
         if (grspInterpret) {
             if (grspRawFull) {
-                ZeppOsConsole.INSTANCE.append("RX RAW  " + GB.hexdump(value));
+                ZeppOsConsole.INSTANCE.append(consolePrefix() + "RX RAW  " + GB.hexdump(value));
             } else {
                 final int rawType = value.length > 0 ? value[0] & 0xff : -1;
                 final int preview = Math.min(value.length, 16);
@@ -1275,7 +1286,7 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
                 for (int i = 0; i < preview; i++) {
                     head.append(String.format(Locale.ROOT, "%02x ", value[i]));
                 }
-                ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT,
+                ZeppOsConsole.INSTANCE.append(consolePrefix() + String.format(Locale.ROOT,
                         "RX RAW type=0x%02x len=%d %s%s", rawType, value.length, head,
                         value.length > preview ? "..." : ""));
             }
@@ -1441,9 +1452,9 @@ public class ZeppOsSupport extends AbstractBluetoothDeviceSupport
         }
 
         if (grspInterpret && type == ZeppOsGrspCodec.MODULE) {
-            ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT, "RX %04x  %s", type, ZeppOsGrspCodec.describe(payload)));
+            ZeppOsConsole.INSTANCE.append(consolePrefix() + String.format(Locale.ROOT, "RX %04x  %s", type, ZeppOsGrspCodec.describe(payload)));
         } else {
-            ZeppOsConsole.INSTANCE.append(String.format(Locale.ROOT, "RX %04x  %s", type, GB.hexdump(payload)));
+            ZeppOsConsole.INSTANCE.append(consolePrefix() + String.format(Locale.ROOT, "RX %04x  %s", type, GB.hexdump(payload)));
         }
 
         final AbstractZeppOsService service = mServiceMap.get(type);
