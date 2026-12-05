@@ -21,7 +21,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.slf4j.Logger;
@@ -40,12 +39,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -87,9 +84,6 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private static final byte CMD_APPS_API_LEVEL = 0x05;
     private static final byte CMD_SCREENSHOT_REQUEST = 0x01;
 
-    private static final String DEFAULT_FETCH_URL = "https://httpbin.org/get";
-    private static final String DEFAULT_FETCH_POST_URL = "https://httpbin.org/post";
-    private static final String DEFAULT_DOWNLOAD_URL = "https://httpbin.org/image/png";
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
     private static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
     private static final int MAX_REQUEST_BYTES = 512 * 1024;
@@ -98,26 +92,6 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private static final long DEFAULT_TIMEOUT_MS = 15_000L;
     private static final long MAX_TIMEOUT_MS = 60_000L;
 
-    // GB Test Lab and Casa Panel expect the official app-side double-wrapped result
-    // (spec §8.2): {"jsonrpc":"hmrpcv1","result":{"result":{...}}}
-    private static final int GB_TEST_LAB_APP_ID = 3266002;
-    private static final int CASA_PANEL_APP_ID = 1026001;
-    private static final int PIC_ALBUM_APP_ID = 1110377;
-    // Apps whose official app-side responds with res(null, {result: {...}}) — the
-    // host must double-wrap: {"jsonrpc":"hmrpcv1","result":{"result":{...}}}
-    private static final Set<Integer> WRAPPED_RESULT_APPS = new HashSet<>(Arrays.asList(
-            GB_TEST_LAB_APP_ID, CASA_PANEL_APP_ID));
-
-    private static final int CP_MAX_ENTITIES = 4;
-    private static final long CP_TIMEOUT_MS = 12_000L;
-    private static final String[][] CP_DEMO_SENSORS = {
-            {"sensor.temperatura", "Temperatura", "22.4", "°C", "temperature"},
-            {"sensor.humedad", "Humedad", "47", "%", "humidity"},
-            {"sensor.energia", "Consumo", "312", "W", "power"},
-            {"binary_sensor.puerta", "Puerta", "off", "", "door"},
-    };
-
-    // PicAlbum (appId 1110377): see the picAlbum* methods for its contract.
     // Max dimension (watch screen) when converting images for watch apps
     private static final int SIDE_IMAGE_MAX_DIMENSION = 480;
 
@@ -127,8 +101,8 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private final ConcurrentHashMap<Integer, JSONObject> lastWatchAppFiles = new ConcurrentHashMap<>();
 
     // seqId convention per app: 0 for standard ZML 3.0 apps (first chunk 0), 1 for
-    // apps built with older/custom ZML variants (e.g. PicAlbum), whose session
-    // reassembly expects chunks 1..count. Detected from the app's own requests.
+    // apps built with older/custom ZML variants, whose session reassembly expects
+    // chunks 1..count. Detected from the app's own requests.
     private final ConcurrentHashMap<Integer, Integer> seqIdBaseByApp = new ConcurrentHashMap<>();
 
     private final List<GBDeviceApp> apps = new ArrayList<>();
@@ -136,7 +110,6 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private final ConcurrentHashMap<Integer, Integer> watchPorts = new ConcurrentHashMap<>();
     // Reassembly buffers for multi-chunk messages: appId -> (traceId, payloadType) -> assembler
     private final ConcurrentHashMap<Integer, ConcurrentHashMap<Long, ZeppOsChunkAssembler>> requestAssemblers = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<Integer, List<CpLight>> cpDemoLights = new ConcurrentHashMap<>();
     private final ExecutorService sideServiceExecutor = Executors.newSingleThreadExecutor(r -> {
         final Thread thread = new Thread(r, "ZeppOsSideService");
         thread.setDaemon(true);
@@ -252,7 +225,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 requestAssemblers.computeIfAbsent(frame.appId, k -> new ConcurrentHashMap<>());
 
         // Detect the app's seqId convention (0-based standard ZML vs 1-based
-        // custom/older ZML like PicAlbum), from its own request chunks
+        // older/custom ZML variants), from its own request chunks
         if (data.seqId == 0) {
             seqIdBaseByApp.put(frame.appId, 0);
         } else if (data.seqId == 1
@@ -344,14 +317,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                                                 final int appId) {
         try {
             final JSONObject result = dispatchSideService(method, params, appId);
-            // Spec §8.2: some apps expect the result double-wrapped, exactly as
-            // their official app-side does with res(null, { result: ... }).
-            final JSONObject payload = WRAPPED_RESULT_APPS.contains(appId)
-                    ? new JSONObject().put("result", result)
-                    : result;
             return new JSONObject()
                     .put("jsonrpc", "hmrpcv1")
-                    .put("result", payload);
+                    .put("result", result);
         } catch (final SideServiceException e) {
             return errorResponse(e.code, e.getMessage());
         } catch (final JSONException e) {
@@ -409,27 +377,6 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             case "download": {
                 return download(safeParams, appId, started);
             }
-            case "GET_STATE":
-            case "SET_POWER":
-            case "SET_BRIGHTNESS": {
-                // Casa Panel methods (appId 1026001), implemented natively against Home Assistant
-                return casaPanel(method, safeParams, appId);
-            }
-            case "img.cover": {
-                // PicAlbum (appId 1110377), per its official app-side.js:
-                // respond {status:"success",data:""} immediately, download the cover
-                // to <timestamp>.png, then call the watch with {result:{filePath}}.
-                return picAlbumCover(safeParams, appId);
-            }
-            case "img.trans": {
-                // PicAlbum: convert the file in place, respond success, then
-                // transfer it to the watch with {type:"jpg", name:filePath}.
-                return picAlbumTrans(safeParams, appId);
-            }
-            case "http.request": {
-                // PicAlbum's app-side proxies generic fetch calls, returning the full body
-                return picAlbumHttpRequest(safeParams, appId, started);
-            }
             case "file.out": {
                 // Official app-side equivalent: generate deterministic bytes and
                 // enqueue them to the watch via the file transfer service (0x000D)
@@ -448,26 +395,6 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 return imagePipeline(safeParams, appId, started);
             }
             default:
-                if (appId == PIC_ALBUM_APP_ID) {
-                    // PicAlbum's app-side responds with a plain error status for unknown actions
-                    return new JSONObject()
-                            .put("status", "error")
-                            .put("message", "unknown action");
-                }
-                if (WRAPPED_RESULT_APPS.contains(appId)) {
-                    // Mimic the official app-side of these apps: unknown methods are
-                    // reported inside result (ok:false), not as a jsonrpc error.
-                    if (appId == CASA_PANEL_APP_ID) {
-                        return new JSONObject()
-                                .put("ok", false)
-                                .put("code", "bad_request")
-                                .put("error", "Método no soportado: " + method);
-                    }
-                    return new JSONObject()
-                            .put("ok", false)
-                            .put("code", "UNKNOWN_METHOD")
-                            .put("message", "Método: " + method);
-                }
                 throw new SideServiceException("UNSUPPORTED_METHOD",
                         "Method not implemented by Gadgetbridge: " + method);
         }
@@ -489,14 +416,12 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             editor.putString(key, value instanceof String ? (String) value : String.valueOf(value));
         }
 
-        final int counter = prefs.getInt("test.counter", 0) + 1;
-        editor.putInt("test.counter", counter).apply();
+        editor.apply();
 
         return new JSONObject()
                 .put("ok", true)
                 .put("key", key)
-                .put("value", value == null ? JSONObject.NULL : value)
-                .put("counter", counter);
+                .put("value", value == null ? JSONObject.NULL : value);
     }
 
     private JSONObject settingsRead(final JSONObject params, final int appId) throws JSONException {
@@ -520,10 +445,10 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private JSONObject fetch(final JSONObject params, final int appId, final long started)
             throws SideServiceException, JSONException {
         final String method = params.optString("method", "GET").toUpperCase(Locale.US);
-        // Keep in sync with the official app-side: testUrl for GET, testPostUrl for POST
-        final String defaultUrl = "POST".equals(method) ? DEFAULT_FETCH_POST_URL : DEFAULT_FETCH_URL;
-        final String url = params.optString("url",
-                setting(appId, "POST".equals(method) ? "test.postUrl" : "test.url", defaultUrl));
+        final String url = params.optString("url", "");
+        if (url.isEmpty()) {
+            throw new SideServiceException("INVALID_PARAMS", "url is required");
+        }
         final int timeoutMs = clampTimeout(params.optInt("timeout", (int) DEFAULT_TIMEOUT_MS));
 
         checkUrlAllowed(url);
@@ -563,9 +488,11 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
     private JSONObject download(final JSONObject params, final int appId, final long started)
             throws SideServiceException, JSONException {
-        final String url = params.optString("url",
-                setting(appId, "test.imageUrl", DEFAULT_DOWNLOAD_URL));
-        final String requestedPath = params.optString("filePath", "data://download/test.png");
+        final String url = params.optString("url", "");
+        if (url.isEmpty()) {
+            throw new SideServiceException("INVALID_PARAMS", "url is required");
+        }
+        final String requestedPath = params.optString("filePath", "data://download/file.bin");
         final int timeoutMs = clampTimeout(params.optInt("timeout", 40_000));
 
         checkUrlAllowed(url);
@@ -622,406 +549,6 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     }
 
     // =====================================================================================
-    // Casa Panel (appId 1026001): GET_STATE / SET_POWER / SET_BRIGHTNESS
-    // Native reimplementation of the companion watch app's side-service contract
-    // (by the same author as this adapter). Settings are read from the
-    // side-service prefs with the same keys used by the watch app: cp_mode,
-    // cp_ha_url, cp_ha_token, cp_lights, cp_sensors, cp_bright_step.
-    // =====================================================================================
-
-    private JSONObject casaPanel(final String method, final JSONObject params, final int appId) {
-        try {
-            return casaPanelInner(method, params, appId);
-        } catch (final CpException e) {
-            LOG.info("Casa Panel {} failed: {}", method, e.code);
-            return cpFail(e.code, e.getMessage());
-        } catch (final Exception e) {
-            LOG.error("Unexpected Casa Panel error for {}", method, e);
-            return cpFail("error", "Error inesperado");
-        }
-    }
-
-    private JSONObject casaPanelInner(final String method, final JSONObject params, final int appId)
-            throws CpException, JSONException {
-        final SharedPreferences prefs = sideServicePrefs(appId);
-        final String url = normalizeHaUrl(prefs.getString("cp_ha_url", null));
-        final String modeRaw = prefs.getString("cp_mode", "");
-        final String mode = "ha".equals(modeRaw) || "demo".equals(modeRaw)
-                ? modeRaw
-                : (url.isEmpty() ? "demo" : "ha");
-        final String token = prefs.getString("cp_ha_token", "").trim();
-        final List<String> lights = parseEntityIds(prefs.getString("cp_lights", null), CP_MAX_ENTITIES);
-        final List<String> sensors = parseEntityIds(prefs.getString("cp_sensors", null), CP_MAX_ENTITIES);
-        final int step = clampInt(prefs.getString("cp_bright_step", null), 5, 25, 10);
-
-        switch (method) {
-            case "GET_STATE": {
-                final JSONObject data = "demo".equals(mode)
-                        ? cpDemoState(appId)
-                        : cpHaState(url, token, lights, sensors);
-                data.put("step", step);
-                return new JSONObject().put("ok", true).put("data", data);
-            }
-            case "SET_POWER": {
-                final String id = params.optString("id", "");
-                final boolean on = params.optBoolean("on", false);
-                if ("demo".equals(mode)) {
-                    final CpLight light = cpFindDemoLight(appId, id);
-                    if (light == null) {
-                        throw new CpException("not_found", "Luz no encontrada");
-                    }
-                    light.on = on;
-                } else {
-                    cpHaCommand(url, token, id, on ? "turn_on" : "turn_off", -1);
-                }
-                return new JSONObject().put("ok", true);
-            }
-            case "SET_BRIGHTNESS": {
-                final String id = params.optString("id", "");
-                final int value = clampInt(params.opt("value"), 1, 100, "demo".equals(mode) ? 1 : 100);
-                if ("demo".equals(mode)) {
-                    final CpLight light = cpFindDemoLight(appId, id);
-                    if (light == null) {
-                        throw new CpException("not_found", "Luz no encontrada");
-                    }
-                    light.b = value;
-                    light.on = true;
-                } else {
-                    cpHaCommand(url, token, id, "turn_on", value);
-                }
-                return new JSONObject().put("ok", true);
-            }
-            default:
-                // normally handled by the unknown-method branch of dispatchSideService
-                throw new CpException("bad_request", "Método no soportado: " + method);
-        }
-    }
-
-    private static JSONObject cpFail(final String code, final String message) {
-        try {
-            return new JSONObject()
-                    .put("ok", false)
-                    .put("code", code)
-                    .put("error", message == null ? "Error inesperado" : message);
-        } catch (final JSONException e) {
-            return new JSONObject();
-        }
-    }
-
-    private JSONObject cpHaState(final String url, final String token,
-                                final List<String> lights, final List<String> sensors)
-            throws CpException {
-        if (lights.isEmpty() && sensors.isEmpty()) {
-            throw new CpException("config", "Añade al menos una luz o un sensor en los ajustes de la app.");
-        }
-        final JSONObject body;
-        try {
-            body = new JSONObject().put("template", cpTemplate(lights, sensors));
-        } catch (final JSONException e) {
-            throw new CpException("parse", "No se pudo construir la plantilla de Home Assistant.");
-        }
-        final String text = cpCallHa(url, token, "/api/template", "POST", body);
-
-        final JSONObject data;
-        try {
-            data = new JSONObject(text);
-        } catch (final JSONException e) {
-            throw new CpException("parse", "Home Assistant devolvió una respuesta no válida.");
-        }
-        if (!data.has("lights") && !data.has("sensors")) {
-            throw new CpException("parse", "La respuesta de Home Assistant no tiene el formato esperado.");
-        }
-
-        final JSONArray lightsOut;
-        final JSONArray sensorsOut;
-        try {
-            lightsOut = new JSONArray();
-            final JSONArray rawLights = data.optJSONArray("lights");
-            if (rawLights != null) {
-                for (int i = 0; i < rawLights.length(); i++) {
-                    final JSONObject light = rawLights.optJSONObject(i);
-                    if (light == null) {
-                        continue;
-                    }
-                    final String id = cpString(light.opt("id"), "");
-                    lightsOut.put(new JSONObject()
-                            .put("id", id)
-                            .put("name", cpString(light.opt("name"), cpString(light.opt("id"), id.isEmpty() ? "Luz" : id)))
-                            .put("on", light.optBoolean("on"))
-                            .put("hasB", light.optBoolean("hasB"))
-                            .put("b", clampInt(light.opt("b"), 0, 100, 0)));
-                }
-            }
-
-            sensorsOut = new JSONArray();
-            final JSONArray rawSensors = data.optJSONArray("sensors");
-            if (rawSensors != null) {
-                for (int i = 0; i < rawSensors.length(); i++) {
-                    final JSONObject sensor = rawSensors.optJSONObject(i);
-                    if (sensor == null) {
-                        continue;
-                    }
-                    final String id = cpString(sensor.opt("id"), "");
-                    final Object v = sensor.opt("v");
-                    sensorsOut.put(new JSONObject()
-                            .put("id", id)
-                            .put("name", cpString(sensor.opt("name"), cpString(sensor.opt("id"), id.isEmpty() ? "Sensor" : id)))
-                            .put("v", v == null ? "" : String.valueOf(v))
-                            .put("u", cpString(sensor.opt("u"), ""))
-                            .put("dc", cpString(sensor.opt("dc"), ""))
-                            .put("ok", sensor.opt("ok") == null || sensor.optBoolean("ok", true)));
-                }
-            }
-        } catch (final JSONException e) {
-            throw new CpException("parse", "Home Assistant devolvió una respuesta no válida.");
-        }
-
-        try {
-            return new JSONObject()
-                    .put("mode", "ha")
-                    .put("lights", lightsOut)
-                    .put("sensors", sensorsOut)
-                    .put("ts", System.currentTimeMillis());
-        } catch (final JSONException e) {
-            throw new CpException("parse", "Home Assistant devolvió una respuesta no válida.");
-        }
-    }
-
-    private void cpHaCommand(final String url, final String token, final String entityId,
-                             final String service, final int brightnessPct) throws CpException {
-        if (entityId == null || entityId.trim().isEmpty()) {
-            throw new CpException("bad_request", "Entidad no válida.");
-        }
-        final String domain = entityId.startsWith("switch.") ? "switch" : "light";
-        final JSONObject body;
-        try {
-            body = new JSONObject().put("entity_id", entityId);
-            if (brightnessPct >= 0) {
-                body.put("brightness_pct", brightnessPct);
-            }
-        } catch (final JSONException e) {
-            throw new CpException("bad_request", "Entidad no válida.");
-        }
-        cpCallHa(url, token, "/api/services/" + domain + "/" + service, "POST", body);
-    }
-
-    /**
-     * @return the response body as text (HA /api/template returns JSON as text).
-     */
-    private String cpCallHa(final String url, final String token, final String path,
-                           final String method, final JSONObject body) throws CpException {
-        if (url == null || url.isEmpty()) {
-            throw new CpException("config", "Configura la URL de Home Assistant en Zepp.");
-        }
-        if (token == null || token.isEmpty()) {
-            throw new CpException("config", "Configura el token de Home Assistant en Zepp.");
-        }
-        final String target = url + path;
-        try {
-            checkUrlAllowed(target);
-        } catch (final SideServiceException e) {
-            throw new CpException("network", e.getMessage());
-        }
-        final Map<String, String> headers = new HashMap<>();
-        headers.put("Authorization", "Bearer " + token);
-        headers.put("Content-Type", "application/json");
-        final byte[] bodyBytes = body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8);
-        try (InternetHelperHttpResponse response = InternetHelperHttpClient.request(
-                target,
-                HttpRequest.Method.valueOf(method),
-                headers,
-                bodyBytes,
-                false,
-                null,
-                (int) CP_TIMEOUT_MS
-        )) {
-            final int status = response.getStatus();
-            if (status == 401 || status == 403) {
-                throw new CpException("auth", "Token rechazado (" + status + "). Revisa el token de Home Assistant.");
-            }
-            if (status == 404) {
-                throw new CpException("not_found", "URL no encontrada (404). Revisa la dirección de HA.");
-            }
-            if (status >= 400) {
-                String detail = "Home Assistant respondió " + status;
-                try {
-                    final JSONObject payload = new JSONObject(
-                            new String(readLimited(response.getBody(), MAX_RESPONSE_BYTES), StandardCharsets.UTF_8));
-                    if (payload.has("message")) {
-                        detail = String.valueOf(payload.get("message"));
-                    }
-                } catch (final Exception ignored) {
-                    // keep the generic detail
-                }
-                throw new CpException("ha_error", detail.length() > 120 ? detail.substring(0, 120) : detail);
-            }
-            return new String(readLimited(response.getBody(), MAX_RESPONSE_BYTES), StandardCharsets.UTF_8);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new CpException("network", "Request interrumpido");
-        } catch (final SideServiceException e) {
-            throw new CpException("ha_error", e.getMessage());
-        } catch (final IOException e) {
-            throw new CpException("network", "No se pudo conectar. Revisa la URL y la red del teléfono.");
-        }
-    }
-
-    private static String cpTemplate(final List<String> lights, final List<String> sensors) {
-        final String lightList = new JSONArray(lights).toString();
-        final String sensorList = new JSONArray(sensors).toString();
-        // Jinja template for the Home Assistant /api/template endpoint, kept in sync
-        // with the Casa Panel companion watch app (by the same author as this
-        // adapter), so that both hosts return the same light/sensor layout.
-        return "{%- set L = " + lightList + " -%}{%- set S = " + sensorList + " -%}" +
-                "{\"lights\":[" +
-                "{% for e in L %}" +
-                "{\"id\":{{ e|tojson }}," +
-                "\"name\":{{ (state_attr(e,\"friendly_name\") or e)|tojson }}," +
-                "\"on\":{{ is_state(e,\"on\")|tojson }}," +
-                "\"hasB\":{{ (state_attr(e,\"brightness\") is not none)|tojson }}," +
-                "\"b\":{{ ((state_attr(e,\"brightness\") or 0)|int(0) * 100 / 255)|round(0)|int }}" +
-                "}{% if not loop.last %},{% endif %}{% endfor %}]," +
-                "\"sensors\":[" +
-                "{% for e in S %}" +
-                "{\"id\":{{ e|tojson }}," +
-                "\"name\":{{ (state_attr(e,\"friendly_name\") or e)|tojson }}," +
-                "\"v\":{{ states(e)|tojson }}," +
-                "\"u\":{{ (state_attr(e,\"unit_of_measurement\") or \"\")|tojson }}," +
-                "\"dc\":{{ (state_attr(e,\"device_class\") or \"\")|tojson }}," +
-                "\"ok\":{{ (states(e) not in [\"unknown\",\"unavailable\"])|tojson }}" +
-                "}{% if not loop.last %},{% endif %}{% endfor %}]}";
-    }
-
-    private JSONObject cpDemoState(final int appId) throws JSONException {
-        final JSONArray lights = new JSONArray();
-        for (final CpLight light : cpDemoLightsFor(appId)) {
-            lights.put(new JSONObject()
-                    .put("id", light.id)
-                    .put("name", light.name)
-                    .put("on", light.on)
-                    .put("hasB", light.hasB)
-                    .put("b", light.b));
-        }
-        final JSONArray sensors = new JSONArray();
-        for (final String[] sensor : CP_DEMO_SENSORS) {
-            sensors.put(new JSONObject()
-                    .put("id", sensor[0])
-                    .put("name", sensor[1])
-                    .put("v", sensor[2])
-                    .put("u", sensor[3])
-                    .put("dc", sensor[4])
-                    .put("ok", true));
-        }
-        return new JSONObject()
-                .put("mode", "demo")
-                .put("lights", lights)
-                .put("sensors", sensors)
-                .put("ts", System.currentTimeMillis());
-    }
-
-    private CpLight cpFindDemoLight(final int appId, final String id) {
-        for (final CpLight light : cpDemoLightsFor(appId)) {
-            if (light.id.equals(id)) {
-                return light;
-            }
-        }
-        return null;
-    }
-
-    private List<CpLight> cpDemoLightsFor(final int appId) {
-        return cpDemoLights.computeIfAbsent(appId, k -> {
-            final List<CpLight> list = new ArrayList<>();
-            list.add(new CpLight("light.sala", "Sala", true, true, 70));
-            list.add(new CpLight("light.cocina", "Cocina", false, true, 100));
-            list.add(new CpLight("light.escritorio", "Escritorio", true, true, 35));
-            list.add(new CpLight("switch.ventilador", "Ventilador", false, false, 0));
-            return list;
-        });
-    }
-
-    private static String normalizeHaUrl(final String raw) {
-        String url = raw == null ? "" : raw.trim();
-        if (url.isEmpty()) {
-            return "";
-        }
-        final String lower = url.toLowerCase(Locale.US);
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            url = "http://" + url;
-        }
-        while (url.endsWith("/")) {
-            url = url.substring(0, url.length() - 1);
-        }
-        if (url.toLowerCase(Locale.US).endsWith("/api")) {
-            url = url.substring(0, url.length() - 4);
-        }
-        return url;
-    }
-
-    private static List<String> parseEntityIds(final String raw, final int max) {
-        final List<String> entities = new ArrayList<>();
-        if (raw == null || raw.isEmpty()) {
-            return entities;
-        }
-        final Set<String> seen = new HashSet<>();
-        for (final String item : raw.split("[\\s,;]+")) {
-            final String trimmed = item.trim();
-            if (trimmed.isEmpty() || trimmed.indexOf('.') <= 0 || !seen.add(trimmed)) {
-                continue;
-            }
-            entities.add(trimmed);
-            if (entities.size() >= max) {
-                break;
-            }
-        }
-        return entities;
-    }
-
-    private static String cpString(final Object value, final String fallback) {
-        return value == null || JSONObject.NULL.equals(value) ? fallback : String.valueOf(value);
-    }
-
-    private static int clampInt(final Object value, final int min, final int max, final int fallback) {
-        final Integer parsed;
-        if (value instanceof Number) {
-            parsed = ((Number) value).intValue();
-        } else if (value instanceof String) {
-            try {
-                parsed = Integer.parseInt(((String) value).trim());
-            } catch (final NumberFormatException e) {
-                return fallback;
-            }
-        } else {
-            return fallback;
-        }
-        return Math.max(min, Math.min(max, parsed));
-    }
-
-    private static final class CpException extends Exception {
-        final String code;
-
-        CpException(final String code, final String message) {
-            super(message);
-            this.code = code;
-        }
-    }
-
-    private static final class CpLight {
-        final String id;
-        final String name;
-        final boolean hasB;
-        boolean on;
-        int b;
-
-        CpLight(final String id, final String name, final boolean on, final boolean hasB, final int b) {
-            this.id = id;
-            this.name = name;
-            this.on = on;
-            this.hasB = hasB;
-            this.b = b;
-        }
-    }
-
-    // =====================================================================================
     // File transfer (0x000D) + image conversion
     // =====================================================================================
 
@@ -1033,7 +560,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private JSONObject fileOut(final JSONObject params, final int appId)
             throws SideServiceException, JSONException {
         final int size = Math.max(1, params.optInt("size", 1024));
-        final String name = params.optString("name", "test.bin");
+        final String name = params.optString("name", "file.bin");
         final String filePath = "data://download/" + name;
 
         final byte[] bytes = new byte[size];
@@ -1068,7 +595,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
      */
     private JSONObject imageConvert(final JSONObject params, final int appId)
             throws SideServiceException, JSONException {
-        final String filePath = params.optString("filePath", "data://download/test.png");
+        final String filePath = params.optString("filePath", "data://download/image.png");
         String targetFilePath = params.optString("targetFilePath", "");
         if (targetFilePath.isEmpty()) {
             targetFilePath = filePath + "_converted";
@@ -1089,10 +616,12 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
      */
     private JSONObject imagePipeline(final JSONObject params, final int appId, final long started)
             throws SideServiceException, JSONException {
-        final String url = params.optString("url",
-                setting(appId, "test.imageUrl", DEFAULT_DOWNLOAD_URL));
-        final String sourcePath = "data://download/test.png";
-        final String convertedPath = "data://download/test_converted.png";
+        final String url = params.optString("url", "");
+        if (url.isEmpty()) {
+            throw new SideServiceException("INVALID_PARAMS", "url is required");
+        }
+        final String sourcePath = params.optString("sourcePath", "data://download/image.png");
+        final String convertedPath = params.optString("targetFilePath", "data://download/image_converted.png");
         final int timeoutMs = clampTimeout(params.optInt("timeout", 40_000));
 
         checkUrlAllowed(url);
@@ -1103,11 +632,11 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
         final JSONObject transferParams = new JSONObject()
                 .put("test", "image.pipeline")
-                .put("name", "test.png")
+                .put("name", "image.png")
                 .put("size", converted.length)
                 .put("sha256", JSONObject.NULL)
                 .put("type", "image");
-        if (!sendToWatchApp(appId, "test.png", converted, transferParams)) {
+        if (!sendToWatchApp(appId, "image.png", converted, transferParams)) {
             throw new SideServiceException("TRANSFER_UNAVAILABLE",
                     "No se pudo encolar la imagen al reloj");
         }
@@ -1220,139 +749,12 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         }
     }
 
-    // =====================================================================================
-    // PicAlbum (appId 1110377) — a third-party photo app whose watch app talks to
-    // its documented side-service contract, observed over BLE:
-    //
-    //   img.cover {coverUrl}:
-    //     res(null, {status:"success", data:""})   immediately
-    //     download -> <timestamp>.png in side storage
-    //     on success: call({result:{filePath}})    (payloadType=3, side -> watch)
-    //     on failure: call({result:{message:"download fail"}})
-    //
-    //   img.trans {filePath}:
-    //     image.convert({filePath, targetFilePath:filePath})  (in place)
-    //     res(null, {status:"success", data:""})
-    //     transferFile(filePath, {type:"jpg", name:filePath})
-    //
-    //   http.request {url, method, headers, body}:
-    //     fetch(params) -> res(null, {status, statusText, headers, body})
-    // =====================================================================================
-
-    private JSONObject picAlbumCover(final JSONObject params, final int appId)
-            throws JSONException {
-        final String coverUrl = params.optString("coverUrl",
-                "http://127.0.0.1:9999/current.jpg");
-        final String filePath = System.currentTimeMillis() + ".png";
-
-        // Download asynchronously, then call the watch with the result
-        try {
-            sideServiceExecutor.execute(() -> {
-                JSONObject call;
-                try {
-                    checkUrlAllowed(coverUrl);
-                    final byte[] image = downloadBytes(coverUrl, 60_000);
-                    saveSideFile(appId, filePath, image);
-                    LOG.info("PicAlbum cover downloaded {} bytes to {}", image.length, filePath);
-                    call = new JSONObject()
-                            .put("jsonrpc", "hmrpcv1")
-                            .put("result", new JSONObject().put("filePath", filePath));
-                } catch (final Exception e) {
-                    LOG.warn("PicAlbum cover download failed: {}", e.getMessage());
-                    try {
-                        call = new JSONObject()
-                                .put("jsonrpc", "hmrpcv1")
-                                .put("result", new JSONObject().put("message", "download fail"));
-                    } catch (final JSONException ignored) {
-                        call = new JSONObject();
-                    }
-                }
-                sendSideServiceCall(appId, call);
-            });
-        } catch (final RejectedExecutionException e) {
-            LOG.warn("Side-service executor is shut down, PicAlbum cover not downloaded");
-        }
-
-        return new JSONObject()
-                .put("status", "success")
-                .put("data", "");
-    }
-
-    private JSONObject picAlbumTrans(final JSONObject params, final int appId)
-            throws JSONException, SideServiceException {
-        final String filePath = params.optString("filePath", "");
-        if (filePath.isEmpty()) {
-            throw new SideServiceException("INVALID_PARAMS", "filePath is required");
-        }
-
-        // Convert in place, like the official app-side (targetFilePath = filePath)
-        final byte[] converted = convertSideImage(appId, filePath, filePath);
-
-        // Transfer the converted file after the response is sent
-        final String transferredFilePath = filePath;
-        try {
-            sideServiceExecutor.execute(() -> {
-                try {
-                    final JSONObject transferParams = new JSONObject()
-                            .put("type", "jpg")
-                            .put("name", transferredFilePath);
-                    sendToWatchApp(appId, sanitizeFileName(transferredFilePath), converted, transferParams);
-                } catch (final JSONException e) {
-                    LOG.warn("Failed to build PicAlbum transfer params: {}", e.getMessage());
-                }
-            });
-        } catch (final RejectedExecutionException e) {
-            LOG.warn("Side-service executor is shut down, PicAlbum trans not transferred");
-        }
-
-        return new JSONObject()
-                .put("status", "success")
-                .put("data", "");
-    }
-
-    private JSONObject picAlbumHttpRequest(final JSONObject params, final int appId, final long started)
-            throws SideServiceException, JSONException {
-        // Same as fetch(), but the PicAlbum app-side returns the full body
-        final String method = params.optString("method", "GET").toUpperCase(Locale.US);
-        final String url = params.optString("url", "");
-        if (url.isEmpty()) {
-            throw new SideServiceException("INVALID_PARAMS", "url is required");
-        }
-        checkUrlAllowed(url);
-
-        final Map<String, String> headers = jsonToMap(params.optJSONObject("headers"));
-        final byte[] body = requestBody(params, "GET".equals(method) ? null : method);
-
-        try (InternetHelperHttpResponse response = InternetHelperHttpClient.request(
-                url,
-                HttpRequest.Method.valueOf(method),
-                headers,
-                body,
-                false,
-                null,
-                clampTimeout(params.optInt("timeout", (int) DEFAULT_TIMEOUT_MS))
-        )) {
-            final byte[] bytes = readLimited(response.getBody(), MAX_RESPONSE_BYTES);
-            return new JSONObject()
-                    .put("status", response.getStatus())
-                    .put("statusText", "")
-                    .put("headers", new JSONObject(response.getHeaders()))
-                    .put("body", new String(bytes, StandardCharsets.UTF_8))
-                    .put("ms", System.currentTimeMillis() - started);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new SideServiceException("INTERRUPTED", "Request was interrupted");
-        } catch (final IOException e) {
-            throw new SideServiceException("NETWORK_ERROR", e.getMessage() == null ? e.toString() : e.getMessage());
-        }
-    }
-
     /**
      * Called by ZeppOsSupport when a file transfer from a watch app's TransferFile
      * outbox (jsapp:// url) finishes. Mimics the official app-side behavior:
      * saves the file in the side storage and notifies the watch app with a
-     * "log" call, so that it can correlate the transfer (e.g. the GB Test Lab
-     * 'file.in' test).
+     * "log" call, so that it can correlate the transfer (e.g. the watch app's
+     * file.in flow).
      */
     public void onWatchAppFileReceived(final String url, final String filename, final byte[] data) {
         LOG.info("Watch app file received: url={} filename={} length={}", url, filename, data.length);
@@ -1560,10 +962,6 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
     private int clampTimeout(final int timeoutMs) {
         return (int) Math.max(1_000L, Math.min(MAX_TIMEOUT_MS, timeoutMs));
-    }
-
-    private String setting(final int appId, final String key, final String fallback) {
-        return sideServicePrefs(appId).getString(key, fallback);
     }
 
     private SharedPreferences sideServicePrefs(final int appId) {
