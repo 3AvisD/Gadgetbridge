@@ -5,6 +5,7 @@ import nodomain.freeyourgadget.gadgetbridge.activities.charts.spec.ChartPoint
 import nodomain.freeyourgadget.gadgetbridge.activities.charts.spec.ChartSeries
 import nodomain.freeyourgadget.gadgetbridge.activities.charts.spec.ChartSpec
 import nodomain.freeyourgadget.gadgetbridge.activities.charts.spec.ChartValueFormat
+import nodomain.freeyourgadget.gadgetbridge.activities.charts.spec.LimitLineSpec
 import nodomain.freeyourgadget.gadgetbridge.activities.charts.spec.LineCurve
 import nodomain.freeyourgadget.gadgetbridge.activities.charts.spec.SeriesStyle
 
@@ -28,6 +29,9 @@ object BodyEnergyChartData {
         levelColor: Int,
         averageLabel: String,
         averageColor: Int,
+        wakeValue: Int,
+        wakeLabel: String,
+        wakeColor: Int,
     ): ChartSpec {
         val levelPoints =
             smoothed(sampleSeconds.indices.map { ChartPoint(sampleSeconds[it].toDouble(), levels[it].toDouble()) })
@@ -57,6 +61,11 @@ object BodyEnergyChartData {
                 maximum = (midnight + SECONDS_PER_DAY).toDouble(),
             ),
             yAxis = AxisSpec(format = ChartValueFormat.INTEGER, minimum = 0.0, maximum = MAX_ENERGY),
+            limitLines = if (wakeValue > 0) {
+                listOf(LimitLineSpec(wakeValue.toDouble(), wakeColor))
+            } else {
+                emptyList()
+            },
         )
     }
 
