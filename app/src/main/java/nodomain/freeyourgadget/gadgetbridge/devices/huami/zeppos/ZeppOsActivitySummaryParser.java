@@ -287,6 +287,7 @@ public class ZeppOsActivitySummaryParser extends HuamiActivitySummaryParser {
 
             final Map<String, String> muscleNames = muscleNames();
             final Set<String> musclesUsed = new LinkedHashSet<>();
+            boolean unmatchedActionType = false;
 
             int i = 1;
             for (final ZeppOsActivityTrack.StrengthSet strengthSet : strengthSets) {
@@ -300,20 +301,24 @@ public class ZeppOsActivitySummaryParser extends HuamiActivitySummaryParser {
                         )
                 );
 
-                final ZeppOsExercise exercise = ZeppOsExerciseCatalog.INSTANCE.exerciseForActionType(strengthSet.actionType());
+                final int actionType = strengthSet.actionType();
+                final ZeppOsExercise exercise = ZeppOsExerciseCatalog.INSTANCE.exerciseForActionType(actionType);
                 if (exercise != null) {
                     final Set<String> muscles = exercise.getFilters().get("muscle");
                     if (muscles != null) {
                         musclesUsed.addAll(muscles);
                     }
+                } else if (actionType != 0) {
+                    unmatchedActionType = true;
                 }
 
                 i++;
             }
 
             tableBuilder.addToSummaryData(summaryData);
-            if (!musclesUsed.isEmpty()) {
-                summaryData.add("internal_muscle_groups", String.join(",", musclesUsed));
+            summaryData.add("internal_muscle_groups", String.join(",", musclesUsed));
+            if (musclesUsed.isEmpty()) {
+                summaryData.add("internal_muscle_groups_status", unmatchedActionType ? "unmatched" : "none");
             }
         }
 

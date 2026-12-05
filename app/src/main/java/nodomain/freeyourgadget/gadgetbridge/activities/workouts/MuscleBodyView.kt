@@ -158,6 +158,7 @@ class MuscleBodyView @JvmOverloads constructor(
                     canvas.drawRoundRect(RectF(82f, 82f, 96f, 148f), 7f, 7f, highlightPaint)
                     canvas.drawRoundRect(RectF(124f, 82f, 138f, 148f), 7f, 7f, highlightPaint)
                 }
+                "others" -> Unit // no specific muscle group to highlight
                 else -> canvas.drawRoundRect(RectF(80f, 70f, 140f, 150f), 18f, 18f, highlightPaint)
             }
         }

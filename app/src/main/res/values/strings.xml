@@ -6925,4 +6925,5 @@ The result is the average of all the measurements.</string>
     <string name="magic_touch_turn_on_first">Turn the massager on first</string>
     <string name="workout_muscles_used">Muscles used</string>
     <string name="workout_muscles_none">No exercise selected on the watch for this workout</string>
+    <string name="workout_muscles_unmatched">Exercise recorded on the watch, but not found in the catalog</string>
 </resources>
