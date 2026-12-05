@@ -247,12 +247,12 @@ public class ZeppOsWeatherService extends AbstractZeppOsService {
     public void refreshAllWeather() {
         try {
             final JSONArray locations = new JSONArray(prefs().getString(PREF_LOCATIONS, "[]"));
-            final String defaultName = prefs().getString(PREF_DEFAULT_NAME, null);
+            final String defaultKey = prefs().getString(PREF_DEFAULT_KEY, null);
             final java.util.List<JSONObject> ordered = new java.util.ArrayList<>();
             JSONObject defaultLocation = null;
             for (int i = 0; i < locations.length(); i++) {
                 final JSONObject location = locations.getJSONObject(i);
-                if (defaultName != null && defaultName.equals(location.optString("name"))) {
+                if (defaultKey != null && defaultKey.equals(location.optString("key"))) {
                     defaultLocation = location;
                 } else {
                     ordered.add(location);
@@ -336,22 +336,11 @@ public class ZeppOsWeatherService extends AbstractZeppOsService {
             lon = GBApplication.getPrefs().getFloat("location_longitude", 0f);
         }
         final long now = System.currentTimeMillis() / 1000L;
-        final long age = now - weatherSpec.getTimestamp();
-        final boolean stale = Math.abs(age) > 2 * 3600L;
         final String locationName = Objects.requireNonNullElse(weatherSpec.getLocation(), "Unknown");
         deleteLocationsAt(lat, lon);
         final String locationKey = String.format(Locale.ROOT, "%.4f,%.4f,xiaomi_accu:%d", lat, lon, now);
         LOG.info("Weather place locationKey: {}", locationKey);
         ZeppOsWeatherHandlerV5.setLocationKeyOverride(locationKey);
-
-        // The watch discards weather whose reported time and forecast timestamps are old.
-        // If the provider cache is stale, rebase it to now so the watch accepts the update.
-        if (stale) {
-            LOG.warn("Weather data is stale ({}s old), rebasing timestamps to now", age);
-            ZeppOsWeatherHandlerV5.setTimestampOverride(now);
-        } else {
-            ZeppOsWeatherHandlerV5.setTimestampOverride(null);
-        }
         LOG.info("Sending weather for {} ({})", locationName, locationKey);
 
         try {

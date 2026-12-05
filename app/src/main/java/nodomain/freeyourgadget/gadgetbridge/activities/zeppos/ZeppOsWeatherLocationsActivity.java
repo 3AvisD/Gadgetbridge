@@ -55,7 +55,14 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
     private final List<Location> locations = new ArrayList<>();
 
     private final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
-            (sharedPreferences, key) -> runOnUiThread(this::reload);
+            (sharedPreferences, key) -> {
+                if (ZeppOsWeatherService.PREF_LOCATIONS.equals(key)
+                        || ZeppOsWeatherService.PREF_CURRENT_NAME.equals(key)
+                        || ZeppOsWeatherService.PREF_DEFAULT_NAME.equals(key)
+                        || ZeppOsWeatherService.PREF_DEFAULT_KEY.equals(key)) {
+                    runOnUiThread(this::reload);
+                }
+            };
 
     @Override
     protected void onCreate(final Bundle savedInstanceState) {
@@ -129,6 +136,7 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
     }
 
     private void reload() {
+        final Location previous = selectedOrNull();
         currentView.setText(getString(R.string.zepp_os_weather_current,
                 prefs.getString(ZeppOsWeatherService.PREF_CURRENT_NAME, "-")));
         defaultView.setText(getString(R.string.zepp_os_weather_default,
@@ -150,15 +158,40 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
             labels.add(location.name + "\n" + location.key);
         }
         listView.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_single_choice, labels));
+
+        if (previous != null) {
+            for (int i = 0; i < locations.size(); i++) {
+                if (locations.get(i).key.equals(previous.key)) {
+                    listView.setItemChecked(i, true);
+                    break;
+                }
+            }
+        }
     }
 
-    private Location selected() {
-        final int position = listView.getCheckedItemPosition();
+    private Location selectedOrNull() {
+        final int position = listView == null ? -1 : listView.getCheckedItemPosition();
         if (position < 0 || position >= locations.size()) {
-            Toast.makeText(this, R.string.zepp_os_weather_select_first, Toast.LENGTH_SHORT).show();
             return null;
         }
         return locations.get(position);
+    }
+
+    private Location findLocation(final String key) {
+        for (final Location location : locations) {
+            if (location.key.equals(key)) {
+                return location;
+            }
+        }
+        return null;
+    }
+
+    private Location selected() {
+        final Location location = selectedOrNull();
+        if (location == null) {
+            Toast.makeText(this, R.string.zepp_os_weather_select_first, Toast.LENGTH_SHORT).show();
+        }
+        return location;
     }
 
     private void requestLocations() {
@@ -182,7 +215,12 @@ public class ZeppOsWeatherLocationsActivity extends AbstractGBActivity {
         new AlertDialog.Builder(this)
                 .setMessage(getString(R.string.zepp_os_weather_delete_confirm, location.name))
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                    final Bundle options = locationOptions(location);
+                    final Location current = findLocation(location.key);
+                    if (current == null) {
+                        Toast.makeText(this, R.string.zepp_os_weather_location_missing, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    final Bundle options = locationOptions(current);
                     options.putBoolean("weather_location_delete", true);
                     GBApplication.deviceService(device).onWeatherLocationAction(options);
                 })

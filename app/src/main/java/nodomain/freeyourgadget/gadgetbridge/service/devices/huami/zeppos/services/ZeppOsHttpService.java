@@ -215,6 +215,10 @@ public class ZeppOsHttpService extends AbstractZeppOsService {
     }
 
     private void applyWeatherPlaceOverride(final String path) {
+        // Clear overrides before any early return so they cannot leak between requests.
+        ZeppOsWeatherHandlerV5.setPlaceOverride(null, null, null);
+        ZeppOsWeatherHandlerV5.setLocationKeyOverride(null);
+
         final String[] parts = path.replaceFirst("^/", "").split("/");
         if (parts.length < 5) {
             return;
@@ -234,17 +238,32 @@ public class ZeppOsHttpService extends AbstractZeppOsService {
         String key = null;
         try {
             final JSONArray locations = new JSONArray(prefs.getString(ZeppOsWeatherService.PREF_LOCATIONS, "[]"));
+            JSONObject best = null;
+            double bestDistance = Double.MAX_VALUE;
             for (int i = 0; i < locations.length(); i++) {
                 final JSONObject location = locations.getJSONObject(i);
                 final String locationKey = location.optString("key");
                 final String[] keyParts = locationKey.split(",");
-                if (keyParts.length >= 2
-                        && Math.abs(Double.parseDouble(keyParts[0]) - lat) < 0.05
-                        && Math.abs(Double.parseDouble(keyParts[1]) - lon) < 0.05) {
-                    name = location.optString("name");
-                    key = locationKey;
-                    break;
+                if (keyParts.length < 2) {
+                    continue;
                 }
+                final double locationLat;
+                final double locationLon;
+                try {
+                    locationLat = Double.parseDouble(keyParts[0]);
+                    locationLon = Double.parseDouble(keyParts[1]);
+                } catch (final NumberFormatException e) {
+                    continue;
+                }
+                final double distance = Math.abs(locationLat - lat) + Math.abs(locationLon - lon);
+                if (distance < 0.05 && distance < bestDistance) {
+                    best = location;
+                    bestDistance = distance;
+                }
+            }
+            if (best != null) {
+                name = best.optString("name");
+                key = best.optString("key");
             }
         } catch (final Exception e) {
             LOG.warn("Failed to match weather location", e);
@@ -255,7 +274,9 @@ public class ZeppOsHttpService extends AbstractZeppOsService {
         if (current != null && currentName != null
                 && Math.abs(current.getLatitude() - lat) < 0.05
                 && Math.abs(current.getLongitude() - lon) < 0.05) {
-            name = currentName;
+            if (name == null) {
+                name = currentName;
+            }
             if (key == null) {
                 key = String.format(java.util.Locale.ROOT, "%.4f,%.4f,xiaomi_accu:%d",
                         lat, lon, System.currentTimeMillis() / 1000L);

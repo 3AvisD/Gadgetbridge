@@ -33,9 +33,6 @@ object ZeppOsWeatherHandlerV5 {
     private var locationKeyOverride: String? = null
 
     @Volatile
-    private var timestampOverride: Long? = null
-
-    @Volatile
     private var weatherSpecOverride: WeatherSpec? = null
 
     @Volatile
@@ -64,13 +61,11 @@ object ZeppOsWeatherHandlerV5 {
         placeLonOverride = longitude
     }
 
-    @JvmStatic
-    fun setTimestampOverride(timestamp: Long?) {
-        timestampOverride = timestamp
+    private fun effectiveTimestamp(weatherSpec: WeatherSpec): Long {
+        val now = System.currentTimeMillis() / 1000L
+        val timestamp = weatherSpec.timestamp.toLong()
+        return if (now - timestamp > 2 * 60 * 60L) now else timestamp
     }
-
-    private fun effectiveTimestamp(weatherSpec: WeatherSpec): Long =
-        timestampOverride ?: weatherSpec.timestamp.toLong()
 
     private fun timeShift(weatherSpec: WeatherSpec): Long =
         effectiveTimestamp(weatherSpec) - weatherSpec.timestamp
@@ -99,7 +94,6 @@ object ZeppOsWeatherHandlerV5 {
             getWeatherSpecs()
                 .filter { abs(it.latitude - requestedLat) < 0.05 && abs(it.longitude - requestedLon) < 0.05 }
                 .minByOrNull { abs(it.latitude - requestedLat) + abs(it.longitude - requestedLon) }
-                ?: getWeatherSpecs().firstOrNull { it.latitude == 0f && it.longitude == 0f }
         } else {
             getWeatherSpec()
         }
@@ -284,7 +278,7 @@ object ZeppOsWeatherHandlerV5 {
             metadata = createMetadata(weatherSpec),
             days = forecastDays(weatherSpec).mapIndexed { i, day ->
                 val dayTimestamp = effectiveTimestamp(weatherSpec) * 1000L + i * 86400_000L
-                val uv = if (day.uvIndex > 0f) day.uvIndex else weatherSpec.uvIndex
+                val uv = day.uvIndex
                 val rain = day.precipProbability
                 val wind = day.windSpeed
                 return@mapIndexed DailyIndicesDay(
