@@ -168,6 +168,12 @@ public interface EventHandler {
 
     void onSendWeather();
 
+    /**
+     * Perform a weather location management action (list, add, delete, select).
+     * The supported keys are device-specific.
+     */
+    void onWeatherLocationAction(@Nullable Bundle options);
+
     void onSetFmFrequency(float frequency);
 
     /**

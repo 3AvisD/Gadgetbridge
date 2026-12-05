@@ -12,6 +12,13 @@
             android:persistent="false"
             android:title="Send weather to devices" />
 
+        <Preference
+            android:icon="@drawable/ic_gps_location"
+            android:key="pref_debug_weather_zepp_os_locations"
+            android:persistent="false"
+            android:summary="@string/zepp_os_weather_locations_summary"
+            android:title="@string/zepp_os_weather_locations_debug" />
+
         <SwitchPreferenceCompat
             android:defaultValue="true"
             android:icon="@drawable/ic_database"

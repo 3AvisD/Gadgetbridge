@@ -19,6 +19,7 @@ package nodomain.freeyourgadget.gadgetbridge.devices.huami.zeppos;
 import static nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsUtils.hidePrefIfNoneVisible;
 import static nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsUtils.populateOrHideListPreference;
 
+import android.content.Intent;
 import android.os.Parcel;
 
 import androidx.preference.EditTextPreference;
@@ -41,6 +42,7 @@ import java.util.Set;
 
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
+import nodomain.freeyourgadget.gadgetbridge.activities.zeppos.ZeppOsWeatherLocationsActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsUtils;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsHandler;
 import nodomain.freeyourgadget.gadgetbridge.activities.loyaltycards.LoyaltyCardsSettingsConst;
@@ -64,6 +66,16 @@ public class ZeppOsSettingsCustomizer extends HuamiSettingsCustomizer {
     @Override
     public void customizeSettings(final DeviceSpecificSettingsHandler handler, final Prefs prefs, final String rootKey) {
         super.customizeSettings(handler, prefs, rootKey);
+
+        final Preference weatherLocations = handler.findPreference("pref_zepp_os_weather_locations");
+        if (weatherLocations != null) {
+            weatherLocations.setOnPreferenceClickListener(preference -> {
+                final Intent intent = new Intent(handler.getContext(), ZeppOsWeatherLocationsActivity.class);
+                intent.putExtra(GBDevice.EXTRA_DEVICE, device);
+                handler.getContext().startActivity(intent);
+                return true;
+            });
+        }
 
         // These are not reported by the normal configs
         populateOrHideListPreference(HuamiConst.PREF_DISPLAY_ITEMS_SORTABLE, handler, prefs);

@@ -6922,4 +6922,23 @@ The result is the average of all the measurements.</string>
     <string name="magic_touch_head_init_title">Massage head init</string>
     <string name="magic_touch_unplug_charger">Unplug the charger to control the massager</string>
     <string name="magic_touch_turn_on_first">Turn the massager on first</string>
+    <string name="zepp_os_weather_locations">Weather locations</string>
+    <string name="zepp_os_weather_locations_debug">Zepp OS weather locations</string>
+    <string name="zepp_os_weather_locations_summary">List, add, remove, and select the cities stored on the watch</string>
+    <string name="zepp_os_weather_current">Current: %1$s</string>
+    <string name="zepp_os_weather_default">Default: %1$s</string>
+    <string name="zepp_os_weather_refresh">Refresh</string>
+    <string name="zepp_os_weather_list">List</string>
+    <string name="zepp_os_weather_update">Update weather</string>
+    <string name="zepp_os_weather_add">Add city</string>
+    <string name="zepp_os_weather_delete">Delete</string>
+    <string name="zepp_os_weather_set_current">Set current</string>
+    <string name="zepp_os_weather_set_default">Set default</string>
+    <string name="zepp_os_weather_select_first">Select a city first</string>
+    <string name="zepp_os_weather_location_missing">This city is no longer saved</string>
+    <string name="zepp_os_weather_delete_confirm">Delete %1$s from the watch?</string>
+    <string name="zepp_os_weather_update_sent">Weather update sent</string>
+    <string name="zepp_os_weather_name">City name</string>
+    <string name="zepp_os_weather_key">Location key (lat,lon,...)</string>
+    <string name="zepp_os_weather_fields_required">Name and location key are required</string>
 </resources>

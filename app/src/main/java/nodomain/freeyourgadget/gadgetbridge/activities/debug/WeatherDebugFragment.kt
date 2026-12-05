@@ -1,6 +1,7 @@
 package nodomain.freeyourgadget.gadgetbridge.activities.debug
 
 import android.content.DialogInterface
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.preference.Preference
@@ -8,7 +9,9 @@ import androidx.preference.PreferenceCategory
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import nodomain.freeyourgadget.gadgetbridge.GBApplication
 import nodomain.freeyourgadget.gadgetbridge.R
+import nodomain.freeyourgadget.gadgetbridge.activities.zeppos.ZeppOsWeatherLocationsActivity
 import nodomain.freeyourgadget.gadgetbridge.adapter.SimpleIconListAdapter
+import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice
 import nodomain.freeyourgadget.gadgetbridge.model.RunnableListIconItem
 import nodomain.freeyourgadget.gadgetbridge.model.WeatherSpec
 import nodomain.freeyourgadget.gadgetbridge.model.weather.Weather
@@ -32,6 +35,14 @@ class WeatherDebugFragment : AbstractDebugFragment() {
 
             runOnDebugDevices("Send weather to devices") {
                 GBApplication.deviceService(it).onSendWeather()
+            }
+        }
+
+        onClick(PREF_DEBUG_WEATHER_ZEPP_OS_LOCATIONS) {
+            runOnDebugDevices(getString(R.string.zepp_os_weather_locations_debug)) { device ->
+                val intent = Intent(requireContext(), ZeppOsWeatherLocationsActivity::class.java)
+                intent.putExtra(GBDevice.EXTRA_DEVICE, device)
+                startActivity(intent)
             }
         }
 
@@ -160,6 +171,7 @@ class WeatherDebugFragment : AbstractDebugFragment() {
     companion object {
         private const val PREF_HEADER_WEATHER = "pref_header_weather"
         private const val PREF_DEBUG_WEATHER_SEND = "pref_debug_weather_send"
+        private const val PREF_DEBUG_WEATHER_ZEPP_OS_LOCATIONS = "pref_debug_weather_zepp_os_locations"
         private const val CACHE_WEATHER = "cache_weather"
         private const val PREF_DEBUG_WEATHER_ADD_TEST = "pref_debug_weather_add_test"
         private const val PREF_HEADER_CACHED_WEATHER = "pref_header_cached_weather"
