@@ -138,15 +138,23 @@ public class BodyEnergyFragment extends AbstractChartFragment<BodyEnergyFragment
                 ? new double[0]
                 : buildAverages(bodyEnergyData.historicalData, AVERAGE_BIN_SIZE_MINS);
         final int levelColor = getResources().getColor(R.color.body_energy_level_color);
+        final int wakeColor = getResources().getColor(R.color.chart_line_body_energy);
         final String levelLabel = getString(R.string.body_energy_legend_level);
         final String averageLabel = getString(R.string.body_energy_legend_average);
+        final SharedPreferences devicePrefs = GBApplication.getDeviceSpecificSharedPrefs(
+                getChartsHost().getDevice().getAddress());
+        final int wakeValue = devicePrefs.getInt(ZeppOsHybridChargeService.PREF_WAKE_VALUE, 0);
         final ChartSpec spec = BodyEnergyChartData.daySpec(
-                midnight, sampleSeconds, levels, averages, levelLabel, levelColor, averageLabel, AVERAGE_LINE_COLOR
+                midnight, sampleSeconds, levels, averages, levelLabel, levelColor, averageLabel,
+                AVERAGE_LINE_COLOR, wakeValue, getString(R.string.body_energy_wake), wakeColor
         );
         bodyEnergyChart.setSelectionContent(x -> daySelection(Math.round(x), spec, levelColor));
         bodyEnergyChart.setSpec(spec);
 
         final List<ChartSeries> legendSeries = new ArrayList<>();
+        if (wakeValue > 0) {
+            legendSeries.add(ChartLegendView.lineItem(getString(R.string.body_energy_wake), wakeColor));
+        }
         for (int i = spec.getSeries().size() - 1; i >= 0; i--) {
             legendSeries.add(spec.getSeries().get(i));
         }
@@ -166,8 +174,6 @@ public class BodyEnergyFragment extends AbstractChartFragment<BodyEnergyFragment
                 100
         ));
         final List<StatTileData> stats = new ArrayList<>();
-        final SharedPreferences devicePrefs = GBApplication.getDeviceSpecificSharedPrefs(getChartsHost().getDevice().getAddress());
-        final int wakeValue = devicePrefs.getInt(ZeppOsHybridChargeService.PREF_WAKE_VALUE, 0);
         final long wakeTimestamp = devicePrefs.getLong(ZeppOsHybridChargeService.PREF_WAKE_TIMESTAMP, 0);
         if (wakeValue > 0 && wakeTimestamp >= getTSStart() * 1000L && wakeTimestamp < (getTSStart() + 86400L) * 1000L) {
             stats.add(new StatTileData(String.valueOf(wakeValue), getString(R.string.body_energy_wake)));
