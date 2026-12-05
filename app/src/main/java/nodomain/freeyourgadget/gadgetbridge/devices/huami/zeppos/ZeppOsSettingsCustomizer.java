@@ -45,6 +45,7 @@ import java.util.Set;
 import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.InternetHelperPreferencesActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
+import nodomain.freeyourgadget.gadgetbridge.activities.zeppos.ZeppOsCommandConsoleActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.zeppos.ZeppOsWeatherLocationsActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsUtils;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSpecificSettingsHandler;
@@ -78,6 +79,16 @@ public class ZeppOsSettingsCustomizer extends HuamiSettingsCustomizer {
         if (weatherLocations != null) {
             weatherLocations.setOnPreferenceClickListener(preference -> {
                 final Intent intent = new Intent(handler.getContext(), ZeppOsWeatherLocationsActivity.class);
+                intent.putExtra(GBDevice.EXTRA_DEVICE, device);
+                handler.getContext().startActivity(intent);
+                return true;
+            });
+        }
+
+        final Preference commandConsole = handler.findPreference("pref_zepp_os_command_console");
+        if (commandConsole != null) {
+            commandConsole.setOnPreferenceClickListener(preference -> {
+                final Intent intent = new Intent(handler.getContext(), ZeppOsCommandConsoleActivity.class);
                 intent.putExtra(GBDevice.EXTRA_DEVICE, device);
                 handler.getContext().startActivity(intent);
                 return true;
