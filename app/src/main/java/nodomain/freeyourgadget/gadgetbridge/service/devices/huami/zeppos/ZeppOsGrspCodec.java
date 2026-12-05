@@ -57,7 +57,9 @@ public final class ZeppOsGrspCodec {
     }
 
     public static byte[] buildGetDescription() {
-        return new byte[]{CMD_GET_DESCRIPTION};
+        // Empirically, 0x01 is the command that returns the sensor description.
+        // 0x00 alone did not answer on the tested firmware.
+        return buildSetSensor(0xffffffff, 0);
     }
 
     /**

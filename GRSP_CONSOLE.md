@@ -1,4 +1,4 @@
-# GRSP sensor streaming console (test build)
+# GRSP sensor streaming console (MVP)
 
 This branch adds a small **developer console** to Gadgetbridge for exploring the Zepp OS
 `GRSP` sensor streaming module (`0x25`) without recompiling for every attempt.
@@ -6,6 +6,9 @@ This branch adds a small **developer console** to Gadgetbridge for exploring the
 > **Status: research / experimental.** The GRSP command numbers and payload layouts are
 > inferred from the watch firmware. They must be validated with a real BLE capture before
 > being used in a production feature. This build exists to make that validation fast.
+
+The protocol notes, command/response examples and the sensor table are documented in the
+companion documentation PR **#7533** (`docs/zepp-os-grsp-sensor-streaming.md`).
 
 ## How to open it
 
@@ -28,10 +31,10 @@ interpret=grsp       # pretty-print module 0x25 responses
 wait=1000            # sleep before the next line
 send=00              # raw hex payload
 text=hm:fs+ls+/      # raw UTF-8 payload
-grsp_desc            # GRSP get_sensor_description (cmd 0x00)
-grsp_set=barometer   # GRSP set_sensor (cmd 0x01)
-grsp_start=barometer # set_sensor + start_transfer (cmd 0x03)
-grsp_stop            # stop_transfer (cmd 0x04)
+grsp_desc            # cmd 0x01 + all-sensor mask: returns the sensor table
+grsp_set=barometer   # cmd 0x01 + sensor mask: returns the description for that mask
+grsp_start=barometer # cmd 0x01 + mask, then cmd 0x03 (start sequence not confirmed)
+grsp_stop            # cmd 0x04 (stop, not confirmed)
 grsp_sensor_cmd=1    # cmd 0x02 with a sensor command byte
 ```
 
