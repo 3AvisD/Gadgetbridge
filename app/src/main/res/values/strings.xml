@@ -6924,6 +6924,16 @@ The result is the average of all the measurements.</string>
     <string name="magic_touch_turn_on_first">Turn the massager on first</string>
     <string name="zepp_os_command_console">Bluetooth terminal (Zepp OS)</string>
     <string name="zepp_os_command_console_summary">Run predefined scripts and read-only file commands on the watch</string>
+    <string name="zepp_os_sensor_stream">Sensor streaming</string>
+    <string name="zepp_os_sensor_stream_summary">Log raw sensor samples and export them as CSV</string>
+    <string name="zepp_os_sensor_stream_warning">Experimental. Raw sensor data is not a health metric. Keep the watch connected while streaming.</string>
+    <string name="zepp_os_sensor_stream_odr">ODR</string>
+    <string name="zepp_os_sensor_stream_start">Start</string>
+    <string name="zepp_os_sensor_stream_stop">Stop</string>
+    <string name="zepp_os_sensor_stream_export">Export CSV</string>
+    <string name="zepp_os_sensor_stream_no_sensors">Select at least one sensor</string>
+    <string name="zepp_os_sensor_stream_no_log">No samples captured yet</string>
+    <string name="zepp_os_sensor_stream_export_failed">Could not export the log</string>
     <string name="zepp_os_console_endpoint">Endpoint</string>
     <string name="zepp_os_console_encrypted">Encrypted</string>
     <string name="zepp_os_console_delay">Delay ms</string>
