@@ -2185,6 +2185,7 @@
     <string name="steps_distance_unit">%1$,.2f km</string>
     <string name="body_energy_gained">Gained</string>
     <string name="body_energy_lost">Lost</string>
+    <string name="body_energy_wake">Wake-up energy</string>
     <string name="solar_charging_lux_hours">Lux hours</string>
     <string name="solar_charging_peak_intensity">Peak intensity</string>
     <string name="solar_charging_battery_gain">Battery gain</string>
