@@ -604,6 +604,7 @@ public abstract class ZeppOsCoordinator extends HuamiCoordinator {
         developer.add(R.xml.devicesettings_huami2021_fetch_operation_time_unit);
         developer.add(R.xml.devicesettings_zeppos_command_console);
         developer.add(R.xml.devicesettings_zeppos_sensor_stream);
+        developer.add(R.xml.devicesettings_zeppos_app_side_runtime);
         if (BuildConfig.DEBUG) {
             developer.add(R.xml.devicesettings_zeppos_request_all_configs);
         }

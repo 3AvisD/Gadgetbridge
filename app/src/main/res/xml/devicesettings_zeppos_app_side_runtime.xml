@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <Preference
+        android:key="pref_zepp_os_app_side_runtime"
+        android:persistent="false"
+        android:summary="@string/zepp_os_app_side_runtime_summary"
+        android:title="@string/zepp_os_app_side_runtime" />
+</PreferenceScreen>

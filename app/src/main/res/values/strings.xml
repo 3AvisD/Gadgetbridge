@@ -6963,6 +6963,17 @@ The result is the average of all the measurements.</string>
     <string name="zepp_os_sensor_stream_no_sensors">Select at least one sensor</string>
     <string name="zepp_os_sensor_stream_no_log">No samples captured yet</string>
     <string name="zepp_os_sensor_stream_export_failed">Could not export the log</string>
+    <string name="zepp_os_app_side_runtime">App-side runtime (MVP)</string>
+    <string name="zepp_os_app_side_runtime_summary">Import a .zab, extract app-side.js and run it in a sandbox</string>
+    <string name="zepp_os_app_side_runtime_help">Imports a .zab, extracts app-side.js and runs it in a WebView sandbox. Keep this screen open while testing. Use only with apps you trust.</string>
+    <string name="zepp_os_app_side_select_zab">Select .zab</string>
+    <string name="zepp_os_app_side_enable">Enable app-side runtime</string>
+    <string name="zepp_os_app_side_no_entries">No app-side bundles imported</string>
+    <string name="zepp_os_app_side_importing">Importing .zab…</string>
+    <string name="zepp_os_app_side_imported">Imported %1$s</string>
+    <string name="zepp_os_app_side_import_failed">Import failed: %1$s</string>
+    <string name="zepp_os_app_side_entry_status">%1$s %2$s — %3$s</string>
+    <string name="zepp_os_app_side_read_failed">Could not read app-side.js</string>
     <string name="zepp_os_console_endpoint">Endpoint</string>
     <string name="zepp_os_console_encrypted">Encrypted</string>
     <string name="zepp_os_console_delay">Delay ms</string>

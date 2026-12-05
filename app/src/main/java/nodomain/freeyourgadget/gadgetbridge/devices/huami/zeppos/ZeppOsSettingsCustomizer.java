@@ -46,6 +46,7 @@ import nodomain.freeyourgadget.gadgetbridge.R;
 import nodomain.freeyourgadget.gadgetbridge.activities.InternetHelperPreferencesActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsPreferenceConst;
 import nodomain.freeyourgadget.gadgetbridge.activities.zeppos.ZeppOsCommandConsoleActivity;
+import nodomain.freeyourgadget.gadgetbridge.activities.zeppos.ZeppOsAppSideRuntimeActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.zeppos.ZeppOsSensorStreamActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.zeppos.ZeppOsWeatherLocationsActivity;
 import nodomain.freeyourgadget.gadgetbridge.activities.devicesettings.DeviceSettingsUtils;
@@ -100,6 +101,16 @@ public class ZeppOsSettingsCustomizer extends HuamiSettingsCustomizer {
         if (sensorStream != null) {
             sensorStream.setOnPreferenceClickListener(preference -> {
                 final Intent intent = new Intent(handler.getContext(), ZeppOsSensorStreamActivity.class);
+                intent.putExtra(GBDevice.EXTRA_DEVICE, device);
+                handler.getContext().startActivity(intent);
+                return true;
+            });
+        }
+
+        final Preference appSideRuntime = handler.findPreference("pref_zepp_os_app_side_runtime");
+        if (appSideRuntime != null) {
+            appSideRuntime.setOnPreferenceClickListener(preference -> {
+                final Intent intent = new Intent(handler.getContext(), ZeppOsAppSideRuntimeActivity.class);
                 intent.putExtra(GBDevice.EXTRA_DEVICE, device);
                 handler.getContext().startActivity(intent);
                 return true;

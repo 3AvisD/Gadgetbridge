@@ -54,6 +54,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.net.URLEncoder;
 
 import nodomain.freeyourgadget.gadgetbridge.GBApplication;
+import nodomain.freeyourgadget.gadgetbridge.activities.zeppos.ZeppOsAppSideRuntimeActivity;
 import nodomain.freeyourgadget.gadgetbridge.externalevents.IntentApiReceiver;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDevice;
 import nodomain.freeyourgadget.gadgetbridge.impl.GBDeviceApp;
@@ -61,9 +62,12 @@ import nodomain.freeyourgadget.gadgetbridge.internet.InternetFirewall;
 import nodomain.freeyourgadget.gadgetbridge.internet.InternetRequestType;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.AbstractZeppOsService;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsBitmapFormat;
+import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsConsole;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsSupport;
 import nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.ZeppOsTransactionBuilder;
+import nodomain.freeyourgadget.gadgetbridge.util.AndroidUtils;
 import nodomain.freeyourgadget.gadgetbridge.util.BitmapUtil;
+import nodomain.freeyourgadget.gadgetbridge.util.PermissionsUtils;
 import nodomain.freeyourgadget.gadgetbridge.util.StringUtils;
 import nodomain.freeyourgadget.gadgetbridge.util.internethelper.InternetHelperHttpClient;
 import nodomain.freeyourgadget.gadgetbridge.util.internethelper.InternetHelperHttpResponse;
@@ -71,6 +75,9 @@ import nodomain.freeyourgadget.internethelper.aidl.http.HttpRequest;
 
 public class ZeppOsAppsService extends AbstractZeppOsService {
     private static final Logger LOG = LoggerFactory.getLogger(ZeppOsAppsService.class);
+
+    /** Last active instance, used by the experimental app-side runtime. */
+    public static volatile ZeppOsAppsService INSTANCE;
 
     private static final short ENDPOINT = 0x00a0;
 
@@ -96,6 +103,12 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private static final int BODY_PREVIEW_CHARS = 512;
     private static final long DEFAULT_TIMEOUT_MS = 15_000L;
     private static final long MAX_TIMEOUT_MS = 60_000L;
+    // Generic defaults for the side-service test methods when the watch app does not
+    // provide a URL. Real apps always provide their own URL; these only keep the
+    // developer test suite usable out of the box and can be overridden in settings.
+    private static final String DEFAULT_FETCH_URL = "https://httpbin.org/get";
+    private static final String DEFAULT_FETCH_POST_URL = "https://httpbin.org/post";
+    private static final String DEFAULT_IMAGE_URL = "https://httpbin.org/image/png";
 
     // Max dimension (watch screen) when converting images for watch apps
     private static final int SIDE_IMAGE_MAX_DIMENSION = 480;
@@ -129,6 +142,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     public ZeppOsAppsService(final ZeppOsSupport support, final ZeppOsFileTransferService fileTransferService) {
         super(support, false);
         this.fileTransferService = fileTransferService;
+        INSTANCE = this;
     }
 
     @Override
@@ -164,6 +178,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
     @Override
     public void dispose() {
+        if (INSTANCE == this) {
+            INSTANCE = null;
+        }
         watchPorts.clear();
         appSessions.clear();
         firstSeqIdByMessage.clear();
@@ -188,7 +205,10 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         switch (frame.type) {
             case ZeppOsJsMessage.TYPE_OPEN:
                 watchPorts.put(frame.appId, frame.port1);
-                appSessions.put(frame.appId, sessionCounter.getAndIncrement());
+                // The watch may send repeated OPEN frames while a request is in flight.
+                // Only a CLOSE starts a new session; otherwise pending responses would be
+                // discarded by the session check below.
+                appSessions.computeIfAbsent(frame.appId, k -> sessionCounter.getAndIncrement());
                 final byte[] ack = ZeppOsJsMessage.encodeOpenAck(frame);
                 if (ack != null) {
                     write("js app open", ack);
@@ -347,10 +367,16 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                                                 final int appId) {
         try {
             final JSONObject result = dispatchSideService(method, params, appId);
+            // ZML app-side handlers commonly return res(null, {result: {...}}), while
+            // others return res(null, {...}). Include both shapes so the host is not
+            // tied to a specific app: top-level fields plus a nested "result" copy.
+            final JSONObject compatible = new JSONObject(result.toString());
+            compatible.put("result", new JSONObject(result.toString()));
             return new JSONObject()
                     .put("jsonrpc", "hmrpcv1")
-                    .put("result", result);
+                    .put("result", compatible);
         } catch (final SideServiceException e) {
+            LOG.warn("Side-service error method={} code={} message={}", method, e.code, e.getMessage());
             return errorResponse(e.code, e.getMessage());
         } catch (final JSONException e) {
             LOG.warn("Failed to build side-service response for {}: {}", method, e.getMessage());
@@ -378,6 +404,18 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
         final JSONObject safeParams = params == null ? new JSONObject() : params;
         final long started = System.currentTimeMillis();
         LOG.debug("Side-service request app={} method={} params={}", appId, method, safeParams);
+
+        if (ZeppOsAppSideRuntimeActivity.isEnabled(appId)) {
+            final org.json.JSONObject runtimeResult = ZeppOsAppSideRuntimeActivity.request(appId, method, safeParams);
+            if (runtimeResult == null) {
+                throw new SideServiceException("APP_SIDE_RUNTIME_UNAVAILABLE",
+                        "The app-side runtime is enabled but not ready");
+            }
+            if (runtimeResult.has("__error")) {
+                throw new SideServiceException("APP_SIDE_ERROR", runtimeResult.optString("__error"));
+            }
+            return runtimeResult;
+        }
 
         switch (method) {
             case "ping": {
@@ -475,10 +513,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
     private JSONObject fetch(final JSONObject params, final int appId, final long started)
             throws SideServiceException, JSONException {
         final String method = params.optString("method", "GET").toUpperCase(Locale.US);
-        final String url = params.optString("url", "");
-        if (url.isEmpty()) {
-            throw new SideServiceException("INVALID_PARAMS", "url is required");
-        }
+        final String settingKey = "POST".equals(method) ? "test.postUrl" : "test.url";
+        final String fallback = "POST".equals(method) ? DEFAULT_FETCH_POST_URL : DEFAULT_FETCH_URL;
+        final String url = params.optString("url", sideSetting(appId, settingKey, fallback));
         final int timeoutMs = clampTimeout(params.optInt("timeout", (int) DEFAULT_TIMEOUT_MS));
 
         checkUrlAllowed(url);
@@ -519,11 +556,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
     private JSONObject download(final JSONObject params, final int appId, final long started)
             throws SideServiceException, JSONException {
-        final String url = params.optString("url", "");
-        if (url.isEmpty()) {
-            throw new SideServiceException("INVALID_PARAMS", "url is required");
-        }
-        final String requestedPath = params.optString("filePath", "data://download/file.bin");
+        final String url = params.optString("url",
+                sideSetting(appId, "test.imageUrl", DEFAULT_IMAGE_URL));
+        final String requestedPath = params.optString("filePath", "data://download/test.png");
         final int timeoutMs = clampTimeout(params.optInt("timeout", 40_000));
 
         checkUrlAllowed(url);
@@ -645,7 +680,7 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
      */
     private JSONObject imageConvert(final JSONObject params, final int appId)
             throws SideServiceException, JSONException {
-        final String filePath = params.optString("filePath", "data://download/image.png");
+        final String filePath = params.optString("filePath", "data://download/test.png");
         String targetFilePath = params.optString("targetFilePath", "");
         if (targetFilePath.isEmpty()) {
             targetFilePath = filePath + "_converted";
@@ -666,12 +701,10 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
      */
     private JSONObject imagePipeline(final JSONObject params, final int appId, final long started)
             throws SideServiceException, JSONException {
-        final String url = params.optString("url", "");
-        if (url.isEmpty()) {
-            throw new SideServiceException("INVALID_PARAMS", "url is required");
-        }
-        final String sourcePath = params.optString("sourcePath", "data://download/image.png");
-        final String convertedPath = params.optString("targetFilePath", "data://download/image_converted.png");
+        final String url = params.optString("url",
+                sideSetting(appId, "test.imageUrl", DEFAULT_IMAGE_URL));
+        final String sourcePath = params.optString("sourcePath", "data://download/test.png");
+        final String convertedPath = params.optString("targetFilePath", "data://download/test_converted.png");
         final int timeoutMs = clampTimeout(params.optInt("timeout", 40_000));
 
         checkUrlAllowed(url);
@@ -984,7 +1017,9 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
             throw new SideServiceException("INVALID_PARAMS", "Only http(s) URLs are allowed");
         }
 
-        if (!GBApplication.hasInternetAccess()) {
+        if (!AndroidUtils.isPackageInstalled(PermissionsUtils.PACKAGE_INTERNET_HELPER)
+                || !PermissionsUtils.checkPermission(
+                        GBApplication.getContext(), PermissionsUtils.CUSTOM_PERM_INTERNET_HELPER)) {
             throw new SideServiceException("NO_INTERNET_HELPER",
                     "Internet Helper is not installed or Gadgetbridge has no permission");
         }
@@ -1039,6 +1074,60 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
 
     private int clampTimeout(final int timeoutMs) {
         return (int) Math.max(1_000L, Math.min(MAX_TIMEOUT_MS, timeoutMs));
+    }
+
+    // --- experimental app-side runtime bridge ---------------------------------
+
+    public byte[] appSideDownload(final int appId, final String url, final String filePath,
+                                  final int timeoutMs) throws SideServiceException {
+        checkUrlAllowed(url);
+        final byte[] bytes = downloadBytes(url, clampTimeout(timeoutMs));
+        saveSideFile(appId, filePath, bytes);
+        return bytes;
+    }
+
+    public byte[] appSideConvert(final int appId, final String filePath,
+                                 final String targetFilePath) throws SideServiceException {
+        return convertSideImage(appId, filePath, targetFilePath);
+    }
+
+    public boolean appSideSendFile(final int appId, final String filename,
+                                   final byte[] bytes, final JSONObject params) {
+        return sendToWatchApp(appId, filename, bytes, params);
+    }
+
+    public byte[] appSideReadFile(final int appId, final String filePath) throws IOException {
+        return java.nio.file.Files.readAllBytes(sideFile(appId, filePath).toPath());
+    }
+
+    public void appSideSendCall(final int appId, final JSONObject payload) {
+        sideServiceExecutor.execute(() -> sendSideServiceCall(appId, payload));
+    }
+
+    public JSONObject appSideFetch(final String url, final String method,
+                                   final JSONObject headers, final String body) throws Exception {
+        checkUrlAllowed(url);
+        try (InternetHelperHttpResponse response = InternetHelperHttpClient.request(
+                url,
+                HttpRequest.Method.valueOf(method.toUpperCase(Locale.US)),
+                jsonToMap(headers),
+                body == null || body.isEmpty() ? null : body.getBytes(StandardCharsets.UTF_8),
+                false,
+                null,
+                DEFAULT_TIMEOUT_MS,
+                DEFAULT_TIMEOUT_MS
+        )) {
+            final byte[] bytes = readLimited(response.getBody(), MAX_RESPONSE_BYTES);
+            return new JSONObject()
+                    .put("status", response.getStatus())
+                    .put("statusText", "")
+                    .put("headers", new JSONObject(response.getHeaders()))
+                    .put("body", new String(bytes, StandardCharsets.UTF_8));
+        }
+    }
+
+    private String sideSetting(final int appId, final String key, final String fallback) {
+        return sideServicePrefs(appId).getString(key, fallback);
     }
 
     private SharedPreferences sideServicePrefs(final int appId) {
@@ -1103,6 +1192,10 @@ public class ZeppOsAppsService extends AbstractZeppOsService {
                 LOG.warn("Failed to encode side-service response for app {}", frame.appId);
                 return;
             }
+            final String deviceName = getSupport().getDevice() == null
+                    ? "device" : getSupport().getDevice().getAliasOrName();
+            ZeppOsConsole.INSTANCE.append("[" + deviceName + "] TX 00a0  side-service response ("
+                    + json.length + " bytes)");
             write("js app response", outer);
             offset += chunkLength;
             seqId++;
